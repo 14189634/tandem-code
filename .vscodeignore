@@ -1,0 +1,9 @@
+.vscode/**
+src/**
+test/**
+out/**/*.map
+esbuild.mjs
+tsconfig.json
+.gitignore
+**/*.ts
+!out/extension.js

@@ -1,0 +1,13 @@
+node_modules/
+out/
+dist/
+*.vsix
+
+# 本地产物（注意：.tandem/memory/ 将来要进版本库，这里先整体忽略，等 M4 再放开）
+.tandem/
+.tandem-index/
+
+# 编辑器与系统
+.DS_Store
+Thumbs.db
+*.log

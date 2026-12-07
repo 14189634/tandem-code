@@ -1,0 +1,94 @@
+{
+  "name": "tandem-code",
+  "displayName": "共驾 Tandem Code",
+  "description": "看得懂 · 不会错 · 想得通 —— 报错治理与代码理解助手",
+  "version": "0.0.1",
+  "publisher": "spxzy-si",
+  "license": "MIT",
+  "engines": {
+    "vscode": "^1.146.0"
+  },
+  "categories": [
+    "Programming Languages",
+    "Linters",
+    "Other"
+  ],
+  "keywords": [
+    "diagnostics",
+    "errors",
+    "explain",
+    "refactor",
+    "assistant"
+  ],
+  "activationEvents": [
+    "onStartupFinished"
+  ],
+  "main": "./out/extension.js",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/spxzy-si/tandem-code.git"
+  },
+  "contributes": {
+    "commands": [
+      {
+        "command": "tandem.diagnostics",
+        "title": "Tandem: 诊断（环境与延迟）"
+      },
+      {
+        "command": "tandem.setApiKey",
+        "title": "Tandem: 设置 API Key"
+      },
+      {
+        "command": "tandem.clearApiKey",
+        "title": "Tandem: 清除 API Key"
+      }
+    ],
+    "configuration": {
+      "title": "Tandem Code",
+      "properties": {
+        "tandem.provider.baseUrl": {
+          "type": "string",
+          "default": "https://api.deepseek.com",
+          "description": "OpenAI 兼容端点的基础地址（不含 /v1/chat/completions）。"
+        },
+        "tandem.provider.fastModel": {
+          "type": "string",
+          "default": "deepseek-chat",
+          "description": "快档模型：补全、解释报错等高频短任务使用。"
+        },
+        "tandem.provider.strongModel": {
+          "type": "string",
+          "default": "deepseek-chat",
+          "description": "强档模型：方案建议、代码生成等质量优先任务使用。"
+        },
+        "tandem.provider.timeoutMs": {
+          "type": "number",
+          "default": 20000,
+          "description": "单次请求超时（毫秒）。"
+        },
+        "tandem.provider.temperature": {
+          "type": "number",
+          "default": 0.2,
+          "description": "采样温度。写代码类任务建议 0.1–0.3。"
+        }
+      }
+    }
+  },
+  "scripts": {
+    "build": "node esbuild.mjs",
+    "watch": "node esbuild.mjs --watch",
+    "typecheck": "tsc --noEmit",
+    "smoke": "node --no-warnings test/smoke-llm.mts",
+    "check": "npm run typecheck && npm run build && npm run smoke",
+    "package": "vsce package"
+  },
+  "devDependencies": {
+    "@types/node": "^24.10.1",
+    "@types/vscode": "^1.146.0",
+    "esbuild": "^0.25.12",
+    "typescript": "^5.9.3"
+  },
+  "allowScripts": {
+    "esbuild@0.25.12": true
+  }
+}
