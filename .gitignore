@@ -7,6 +7,9 @@ dist/
 .tandem/
 .tandem-index/
 
+# M1 验收用的报错演示文件（故意写错，本地临时）
+sandbox/
+
 # 编辑器与系统
 .DS_Store
 Thumbs.db

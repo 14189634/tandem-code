@@ -41,6 +41,18 @@
       {
         "command": "tandem.clearApiKey",
         "title": "Tandem: 清除 API Key"
+      },
+      {
+        "command": "tandem.showDiagnosticDiff",
+        "title": "Tandem: 查看报错变化"
+      },
+      {
+        "command": "tandem.snapshotDiagnostics",
+        "title": "Tandem: 把当前报错记为基线"
+      },
+      {
+        "command": "tandem.clearDiagnosticsBaseline",
+        "title": "Tandem: 清除报错基线"
       }
     ],
     "configuration": {
@@ -70,6 +82,33 @@
           "type": "number",
           "default": 0.2,
           "description": "采样温度。写代码类任务建议 0.1–0.3。"
+        },
+        "tandem.diagnostics.enabled": {
+          "type": "boolean",
+          "default": true,
+          "description": "在状态栏显示报错数量与变化。关掉则不采集诊断、不占 CPU。"
+        },
+        "tandem.diagnostics.scope": {
+          "type": "string",
+          "enum": ["workspace", "all"],
+          "enumDescriptions": [
+            "只统计工作区内的文件（推荐）",
+            "统计 VS Code 报告的全部文件，含依赖库与 SDK"
+          ],
+          "default": "workspace",
+          "description": "统计范围。依赖库、SDK 的报错不归你管，默认只看自己的代码。"
+        },
+        "tandem.diagnostics.debounceMs": {
+          "type": "number",
+          "default": 800,
+          "minimum": 200,
+          "maximum": 10000,
+          "description": "诊断变化后等多久再计算（毫秒）。打字时诊断会高频抖动，防抖能避免状态栏乱闪。"
+        },
+        "tandem.diagnostics.autoBaseline": {
+          "type": "boolean",
+          "default": true,
+          "description": "激活后等语言服务稳定，自动把当时的报错记为初始基线。关掉则需手动运行「Tandem: 把当前报错记为基线」。"
         }
       }
     }
@@ -79,7 +118,8 @@
     "watch": "node esbuild.mjs --watch",
     "typecheck": "tsc --noEmit",
     "smoke": "node --no-warnings test/smoke-llm.mts",
-    "check": "npm run typecheck && npm run build && npm run smoke",
+    "smoke:diag": "node --no-warnings test/smoke-diagnostics.mts",
+    "check": "npm run typecheck && npm run build && npm run smoke && npm run smoke:diag",
     "package": "vsce package"
   },
   "devDependencies": {

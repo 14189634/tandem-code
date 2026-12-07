@@ -1,6 +1,7 @@
 import * as vscode from 'vscode';
 import { clearApiKey, promptAndStoreApiKey } from './config';
 import { registerDiagnostics } from './commands/diagnostics';
+import { registerDiagnosticsWatcher } from './verify/watcher';
 
 const OUTPUT_NAME = 'Tandem Code';
 
@@ -19,6 +20,7 @@ export function activate(context: vscode.ExtensionContext): void {
     vscode.commands.registerCommand('tandem.setApiKey', () => promptAndStoreApiKey(context, output)),
     vscode.commands.registerCommand('tandem.clearApiKey', () => clearApiKey(context, output)),
     registerDiagnostics(context, output, status),
+    registerDiagnosticsWatcher(context, output),
   );
 
   output.appendLine(`[activate] Tandem Code 已激活 · VS Code ${vscode.version} · Node ${process.versions.node}`);
