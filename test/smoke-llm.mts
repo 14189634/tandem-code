@@ -25,6 +25,10 @@ function sseFrame(content: string): string {
   return `data: ${JSON.stringify({ choices: [{ delta: { content } }] })}\n\n`;
 }
 
+function sseReasoning(text: string): string {
+  return `data: ${JSON.stringify({ choices: [{ delta: { reasoning_content: text } }] })}\n\n`;
+}
+
 async function readBody(req: IncomingMessage): Promise<string> {
   const chunks: Buffer[] = [];
   for await (const c of req) chunks.push(c as Buffer);
@@ -49,6 +53,22 @@ function handle(req: IncomingMessage, res: ServerResponse): void {
 
     if (model === 'slow-connect') {
       // 故意不回响应头，等客户端超时
+      return;
+    }
+
+    if (model === 'reasoning') {
+      // 推理模型：先吐 reasoning_content，再吐 content。正文只应是后者。
+      res.writeHead(200, {
+        'Content-Type': 'text/event-stream',
+        'Cache-Control': 'no-cache',
+        Connection: 'keep-alive',
+      });
+      res.write(sseReasoning('想一想'));
+      await new Promise((r) => setTimeout(r, 40));
+      res.write(sseReasoning('再想'));
+      res.write(sseFrame('好'));
+      res.write('data: [DONE]\n\n');
+      res.end();
       return;
     }
 
@@ -107,9 +127,16 @@ console.log('用例 1 · 正常流（含跨分片帧 / 注释行 / 非 JSON 行 
   ok(timing.chunks === 3, '只计入 3 个非空分片', timing.chunks);
   ok(timing.chars === 3, '字符数为 3', timing.chars);
   ok(timing.httpStatus === 200, 'HTTP 200', timing.httpStatus);
-  ok(timing.firstByteMs !== null, '记录了首字节时间', timing.firstByteMs);
-  ok(timing.firstTokenMs !== null, '记录了首 token 时间', timing.firstTokenMs);
-  ok(timing.totalMs >= (timing.firstTokenMs ?? 0), '总耗时 ≥ 首 token', timing.totalMs);
+  ok(typeof timing.firstByteMs === 'number', '记录了首字节时间', timing.firstByteMs);
+  ok(typeof timing.firstContentMs === 'number', '记录了首正文时间', timing.firstContentMs);
+  ok(timing.firstReasoningMs === null, '无推理文本时 firstReasoningMs 为 null', timing.firstReasoningMs);
+  ok(timing.reasoningChars === 0, '无推理文本时 reasoningChars 为 0', timing.reasoningChars);
+  ok(timing.contentChunks === 3, '正文分片数为 3', timing.contentChunks);
+  ok(
+    timing.totalMs >= (timing.firstContentMs ?? Number.POSITIVE_INFINITY),
+    '总耗时 ≥ 首正文',
+    { total: timing.totalMs, first: timing.firstContentMs },
+  );
 }
 
 // ── 用例 2：401 ────────────────────────────────────────────────
@@ -154,8 +181,41 @@ console.log('\n用例 3 · 连接超时（300ms）');
   ok(err instanceof Error && /超时|timeout/i.test(err.message), '消息指明超时', err instanceof Error ? err.message : err);
 }
 
-// ── 用例 4：主动取消 ────────────────────────────────────────────
-console.log('\n用例 4 · 主动取消');
+// ── 用例 4：推理模型（reasoning_content 不得混进正文）─────────────
+console.log('\n用例 4 · 推理模型');
+{
+  const timing = newTiming();
+  let text = '';
+  let err: unknown = null;
+  try {
+    for await (const d of streamChat({
+      baseUrl,
+      apiKey: 'test',
+      model: 'reasoning',
+      messages: [{ role: 'user', content: 'hi' }],
+      timeoutMs: 5000,
+    }, timing)) {
+      text += d;
+    }
+  } catch (e) {
+    err = e;
+  }
+  ok(err === null, '无异常', err instanceof Error ? err.message : err);
+  ok(text === '好', '正文不含推理文本', text);
+  ok(timing.chars === 1, '正文只计 1 字', timing.chars);
+  ok(timing.reasoningChars === 5, '推理字数 5（想一想 + 再想）', timing.reasoningChars);
+  ok(typeof timing.firstReasoningMs === 'number', '记录了首推理时间', timing.firstReasoningMs);
+  ok(
+    timing.firstReasoningMs !== null &&
+      timing.firstContentMs !== null &&
+      timing.firstContentMs > timing.firstReasoningMs,
+    '首正文晚于首推理',
+    { reasoning: timing.firstReasoningMs, content: timing.firstContentMs },
+  );
+}
+
+// ── 用例 5：主动取消 ────────────────────────────────────────────
+console.log('\n用例 5 · 主动取消');
 {
   const ctrl = new AbortController();
   const timing = newTiming();

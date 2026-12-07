@@ -1,6 +1,8 @@
+import { randomUUID } from 'node:crypto';
 import * as vscode from 'vscode';
 
 const SECRET_API_KEY = 'tandem.apiKey';
+const STATE_SESSION_ID = 'tandem.sessionId';
 
 export interface SettingsSnapshot {
   baseUrl: string;
@@ -12,6 +14,8 @@ export interface SettingsSnapshot {
 
 export interface ProviderConfig extends SettingsSnapshot {
   apiKey: string;
+  /** 稳定会话标识：OpenCode Go/Zen 用它做路由（缺了会 400），其它 provider 忽略 */
+  sessionId: string;
 }
 
 export type ProviderResolution =
@@ -21,10 +25,10 @@ export type ProviderResolution =
 export function readSettings(): SettingsSnapshot {
   const cfg = vscode.workspace.getConfiguration('tandem.provider');
   return {
-    baseUrl: (cfg.get<string>('baseUrl') ?? 'https://api.deepseek.com').trim().replace(/\/+$/, ''),
-    fastModel: (cfg.get<string>('fastModel') ?? 'deepseek-chat').trim(),
-    strongModel: (cfg.get<string>('strongModel') ?? 'deepseek-chat').trim(),
-    timeoutMs: Math.max(1000, cfg.get<number>('timeoutMs') ?? 20000),
+    baseUrl: (cfg.get<string>('baseUrl') ?? 'https://opencode.ai/zen/go/v1').trim().replace(/\/+$/, ''),
+    fastModel: (cfg.get<string>('fastModel') ?? 'deepseek-v4.1-flash').trim(),
+    strongModel: (cfg.get<string>('strongModel') ?? 'deepseek-v4-pro').trim(),
+    timeoutMs: Math.max(1000, cfg.get<number>('timeoutMs') ?? 30000),
     temperature: clamp(cfg.get<number>('temperature') ?? 0.2, 0, 2),
   };
 }
@@ -40,7 +44,19 @@ export async function resolveProvider(ctx: vscode.ExtensionContext): Promise<Pro
   if (!apiKey) {
     return { ok: false, reason: '未配置（运行「Tandem: 设置 API Key」）' };
   }
-  return { ok: true, config: { ...readSettings(), apiKey } };
+  return {
+    ok: true,
+    config: { ...readSettings(), apiKey, sessionId: await ensureSessionId(ctx) },
+  };
+}
+
+/** 每个安装一个稳定 id，持久化在 globalState（不是 Secret，不含敏感信息）。 */
+async function ensureSessionId(ctx: vscode.ExtensionContext): Promise<string> {
+  const existing = ctx.globalState.get<string>(STATE_SESSION_ID);
+  if (existing && existing.trim().length > 0) return existing;
+  const id = `tandem-${randomUUID()}`;
+  await ctx.globalState.update(STATE_SESSION_ID, id);
+  return id;
 }
 
 export async function promptAndStoreApiKey(
@@ -53,7 +69,7 @@ export async function promptAndStoreApiKey(
     prompt: 'Key 保存到 VS Code SecretStorage（系统凭据库），不写入任何文件、不进 git。',
     password: true,
     ignoreFocusOut: true,
-    placeHolder: existing ? `已配置 ${mask(existing)}，留空则取消` : 'sk-...',
+    placeHolder: existing ? `已配置 ${mask(existing)}，留空则取消` : 'oc_sk_... 或 sk-...',
     validateInput: (v) => {
       const s = v.trim();
       if (s.length === 0) return '不能为空（留空表示取消）';

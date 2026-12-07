@@ -48,23 +48,23 @@
       "properties": {
         "tandem.provider.baseUrl": {
           "type": "string",
-          "default": "https://api.deepseek.com",
-          "description": "OpenAI 兼容端点的基础地址（不含 /v1/chat/completions）。"
+          "default": "https://opencode.ai/zen/go/v1",
+          "description": "OpenAI 兼容端点的 API 前缀（代码会自己补 /chat/completions）。默认 OpenCode Go。"
         },
         "tandem.provider.fastModel": {
           "type": "string",
-          "default": "deepseek-chat",
+          "default": "deepseek-v4.1-flash",
           "description": "快档模型：补全、解释报错等高频短任务使用。"
         },
         "tandem.provider.strongModel": {
           "type": "string",
-          "default": "deepseek-chat",
+          "default": "deepseek-v4-pro",
           "description": "强档模型：方案建议、代码生成等质量优先任务使用。"
         },
         "tandem.provider.timeoutMs": {
           "type": "number",
-          "default": 20000,
-          "description": "单次请求超时（毫秒）。"
+          "default": 30000,
+          "description": "单次请求超时（毫秒）。推理模型偏慢，不要低于 10 秒。"
         },
         "tandem.provider.temperature": {
           "type": "number",

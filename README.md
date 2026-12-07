@@ -26,7 +26,16 @@
 
 ```powershell
 npm install
-npm run check          # typecheck + build
+npm run check          # typecheck + build + 本地假服务器冒烟测试（25 项断言）
+```
+
+真实端点探针（量延迟，Key 只走环境变量，不落文件）：
+
+```powershell
+$env:TC_API_KEY = 'oc_sk_...'
+$env:TC_REPEAT  = '3'                                  # 可选，看抖动
+$env:TC_MODELS  = 'deepseek-v4.1-flash,deepseek-v4-pro'
+node --no-warnings test/probe-live.mts
 ```
 
 然后在 VS Code 里打开本目录，按 `F5`（会先自动 build，再起一个扩展开发宿主窗口）。
@@ -108,11 +117,55 @@ src/
 
 | 设置 | 默认 | 说明 |
 |---|---|---|
-| `tandem.provider.baseUrl` | `https://api.deepseek.com` | OpenAI 兼容端点，代码会自己补 `/chat/completions` |
-| `tandem.provider.fastModel` | `deepseek-chat` | 快档：补全、解释报错等高频短任务 |
-| `tandem.provider.strongModel` | `deepseek-chat` | 强档：方案建议、代码生成 |
-| `tandem.provider.timeoutMs` | `20000` | 单次请求超时 |
+| `tandem.provider.baseUrl` | `https://opencode.ai/zen/go/v1` | OpenAI 兼容端点的 **API 前缀**（代码自己补 `/chat/completions`） |
+| `tandem.provider.fastModel` | `deepseek-v4.1-flash` | 快档：补全、解释报错等高频短任务 |
+| `tandem.provider.strongModel` | `deepseek-v4-pro` | 强档：方案建议、代码生成 |
+| `tandem.provider.timeoutMs` | `30000` | 单次请求超时。推理模型偏慢，别低于 10 秒 |
 | `tandem.provider.temperature` | `0.2` | 采样温度 |
+
+---
+
+## Provider 的两个坑（实测踩过，已进代码）
+
+### 1. OpenCode Go 要求 `x-opencode-session`
+
+不带这个头会直接 400：
+
+```json
+{"type":"error","error":{"type":"MissingSessionID",
+ "message":"Request is missing x-opencode-session and cannot be routed efficiently."}}
+```
+
+所以 `config.ts` 会生成一个安装级稳定 id（`tandem-<uuid>`，存 `globalState`），
+`client.ts` 在 `sessionId` 非空时自动带上。其它 provider 会忽略这个头，所以不冲突。
+
+### 2. `deepseek-v4.1-flash` / `deepseek-v4-pro` 是推理模型
+
+响应里正文在 `content`，思考过程在 `reasoning_content`。`max_tokens` 会被**推理吃光**——
+用 `max_tokens: 16` 测试时正文是空的，`completion_tokens_details.reasoning_tokens` 等于 16。
+
+处理方式：`client.ts` 把 `reasoning_content` 只计数、不产出（解释类功能不需要看思考过程），
+`Timing` 里单独记 `firstReasoningMs` / `reasoningChars`，和真正的 `firstContentMs` 分开。
+诊断命令会把两个数都打出来，正文字数为 0 时给出明确提示。
+
+---
+
+## 实测延迟基线（2026-12-07 · 本机 · 家庭宽带 → opencode.ai）
+
+```
+deepseek-v4.1-flash   首正文  922 – 2785 ms   波动极大，无稳定冷热规律
+deepseek-v4-pro       首正文 3815 ms（推理 50 字）
+```
+
+**这个数字直接决定路线**：
+
+- M1–M5（报错治理 / 理解 / 方案）—— 等 1–3 秒完全可以接受 ✅
+- M6 补全（ghost text，目标 < 800 ms）—— **这条路走不通** ❌
+
+抖动来自跨境网络，不是 TLS 握手（同一进程第二、三轮反而更慢）。所以"预热连接"不解决问题。
+真要做补全，只有两条路：国内可达的同级端点，或本地量化模型（二阶段）。
+
+结论：**M6 的补全从"搭头"变成"需要先解决网络/本地化才谈得上"**。v4 把它排最后，现在有了数据支撑。
 
 ---
 

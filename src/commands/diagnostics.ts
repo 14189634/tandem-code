@@ -52,11 +52,12 @@ export function registerDiagnostics(
       return;
     }
     line(`API Key       ✓ 已配置（${mask(resolved.config.apiKey)}）`);
+    line(`会话 id       ${resolved.config.sessionId}`);
 
     // ---- 真实请求 ----
     line('');
     line('— 通道实测 —');
-    line(`发送一条测试请求到 ${settings.baseUrl}/chat/completions ...`);
+    line(`POST ${settings.baseUrl}/chat/completions  ·  model=${settings.fastModel}`);
 
     const timing = newTiming();
     const started = Date.now();
@@ -68,12 +69,13 @@ export function registerDiagnostics(
         {
           baseUrl: resolved.config.baseUrl,
           apiKey: resolved.config.apiKey,
+          sessionId: resolved.config.sessionId,
           model: resolved.config.fastModel,
           messages: [
-            { role: 'system', content: '你是连通性测试。只回复要求的词，不要任何解释。' },
+            { role: 'system', content: '你是连通性测试。只回复要求的词，不要任何解释、不要标点之外的补充。' },
             { role: 'user', content: '回复两个字：就绪' },
           ],
-          maxTokens: 16,
+          maxTokens: 128,
           temperature: 0,
           timeoutMs: resolved.config.timeoutMs,
         },
@@ -89,7 +91,7 @@ export function registerDiagnostics(
       status.tooltip = msg;
       void vscode.window.showErrorMessage(`Tandem 请求失败：${msg}`);
       line('');
-      line('排查顺序：① Key 是否正确且有余额 ② baseUrl 是否可达 ③ 模型名是否存在。');
+      line('排查顺序：① Key 是否有效且有额度 ② baseUrl 是否是 …/zen/go/v1 形态 ③ 模型名是否在套餐目录内。');
       return;
     }
 
@@ -97,22 +99,29 @@ export function registerDiagnostics(
     line(`返回内容      ${JSON.stringify(text.trim())}`);
     line(`HTTP 状态     ${String(timing.httpStatus ?? '—')}`);
     line(`首字节        ${fmtMs(timing.firstByteMs)}`);
-    line(`首 token      ${fmtMs(timing.firstTokenMs)}`);
-    line(`总耗时        ${fmtMs(timing.totalMs)}（含连接建立 ${wallClock} ms 壁钟）`);
-    line(`流分片 / 字符 ${timing.chunks} / ${timing.chars}`);
+    line(`首推理文本    ${fmtMs(timing.firstReasoningMs)}${timing.reasoningChars > 0 ? `（${timing.reasoningChars} 字）` : ''}`);
+    line(`首正文        ${fmtMs(timing.firstContentMs)}   ← 解释/补全真正要看的数字`);
+    line(`总耗时        ${fmtMs(timing.totalMs)}（壁钟 ${wallClock} ms）`);
+    line(`正文分片/字符 ${timing.contentChunks} / ${timing.chars}`);
 
-    const headline = Math.round(timing.firstTokenMs ?? timing.totalMs);
+    if (text.trim().length === 0) {
+      line('');
+      line('⚠ 正文为空：如果「首推理文本」有值而「首正文」是 —，说明这个模型是推理模型且 token 预算被推理吃掉了。');
+      line('  调大 tandem.provider.timeoutMs 不能解决，要换模型或提高 max_tokens。');
+    }
+
+    const headline = Math.round(timing.firstContentMs ?? timing.totalMs);
     status.text = `$(eye) Tandem · ${headline}ms`;
     status.tooltip = [
-      `Tandem Code`,
+      'Tandem Code',
       `模型 ${settings.fastModel}`,
-      `首 token ${fmtMs(timing.firstTokenMs)}`,
+      `首正文 ${fmtMs(timing.firstContentMs)}`,
       `总耗时 ${fmtMs(timing.totalMs)}`,
-      `点击重新诊断`,
+      '点击重新诊断',
     ].join('\n');
 
     line('');
-    line(`结论：通道打通。首 token ${fmtMs(timing.firstTokenMs)}。`);
+    line(`结论：通道打通。首正文 ${fmtMs(timing.firstContentMs)}。`);
     line('============================================');
   });
 }

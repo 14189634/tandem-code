@@ -7,21 +7,33 @@ export interface ChatMessage {
 
 /** 一次请求的实测指标。由调用方持有，随流式过程被就地填充。 */
 export interface Timing {
+  /** 收到第一个字节（响应体开始）的时间 */
   firstByteMs: number | null;
-  firstTokenMs: number | null;
+  /** 收到第一段推理文本的时间（推理模型才有） */
+  firstReasoningMs: number | null;
+  /** 收到第一段正文的时间 —— 补全/解释类功能真正关心的数字 */
+  firstContentMs: number | null;
   totalMs: number;
   chunks: number;
+  /** 正文增量条数 */
+  contentChunks: number;
+  /** 正文累计字符数 */
   chars: number;
+  /** 推理文本累计字符数（不计入 chars） */
+  reasoningChars: number;
   httpStatus: number | null;
 }
 
 export function newTiming(): Timing {
   return {
     firstByteMs: null,
-    firstTokenMs: null,
+    firstReasoningMs: null,
+    firstContentMs: null,
     totalMs: 0,
     chunks: 0,
+    contentChunks: 0,
     chars: 0,
+    reasoningChars: 0,
     httpStatus: null,
   };
 }
@@ -35,6 +47,13 @@ export interface ChatRequest {
   temperature?: number;
   timeoutMs?: number;
   signal?: AbortSignal;
+  /**
+   * OpenCode Go/Zen 要求的路由头 x-opencode-session，缺失会直接 400。
+   * 其它 provider 会忽略这个头，所以非空就发。
+   */
+  sessionId?: string;
+  /** 额外请求头，用于个别 provider 的特殊要求 */
+  extraHeaders?: Record<string, string>;
 }
 
 export class ChatError extends Error {
@@ -48,16 +67,20 @@ export class ChatError extends Error {
 }
 
 /**
- * baseUrl 只写到域名（或带 /v1 的兼容前缀），这里统一补 /chat/completions。
- * DeepSeek 同时接受 https://api.deepseek.com/chat/completions 与 .../v1/chat/completions。
+ * baseUrl 只写到 API 前缀（如 https://opencode.ai/zen/go/v1），这里统一补 /chat/completions。
  */
 function endpointOf(baseUrl: string): string {
   return `${baseUrl.trim().replace(/\/+$/, '')}/chat/completions`;
 }
 
+interface DeltaShape {
+  content?: string | null;
+  reasoning_content?: string | null;
+}
+
 /**
- * 流式对话。产出增量文本；同时把首字节 / 首 token / 总耗时等写入 timing。
- * 取消：通过 req.signal，或超时（req.timeoutMs，默认 20s）。
+ * 流式对话。产出**正文**增量；推理文本只计数不产出（对解释/方案是噪声）。
+ * 取消：req.signal，或超时（req.timeoutMs，默认 20s）。
  */
 export async function* streamChat(
   req: ChatRequest,
@@ -75,16 +98,22 @@ export async function* streamChat(
   if (req.maxTokens !== undefined) body['max_tokens'] = req.maxTokens;
   if (req.temperature !== undefined) body['temperature'] = req.temperature;
 
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    Accept: 'text/event-stream',
+    Authorization: `Bearer ${req.apiKey}`,
+    ...(req.extraHeaders ?? {}),
+  };
+  if (req.sessionId && req.sessionId.trim().length > 0) {
+    headers['x-opencode-session'] = req.sessionId.trim();
+  }
+
   const url = endpointOf(req.baseUrl);
   let res: Response;
   try {
     res = await fetch(url, {
       method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Accept: 'text/event-stream',
-        Authorization: `Bearer ${req.apiKey}`,
-      },
+      headers,
       body: JSON.stringify(body),
       signal,
     });
@@ -132,21 +161,32 @@ export async function* streamChat(
         const payload = line.slice('data:'.length).trim();
         if (payload === '[DONE]') return;
 
-        let delta = '';
+        let delta: DeltaShape = {};
         try {
-          const parsed = JSON.parse(payload) as {
-            choices?: Array<{ delta?: { content?: string } }>;
-          };
-          delta = parsed.choices?.[0]?.delta?.content ?? '';
+          const parsed = JSON.parse(payload) as { choices?: Array<{ delta?: DeltaShape }> };
+          delta = parsed.choices?.[0]?.delta ?? {};
         } catch {
           continue; // 半截行或非 JSON，跳过而不是整条失败
         }
-        if (delta.length === 0) continue;
+
+        const reasoning = delta.reasoning_content ?? '';
+        if (reasoning.length > 0) {
+          timing.reasoningChars += reasoning.length;
+          if (timing.firstReasoningMs === null) {
+            timing.firstReasoningMs = performance.now() - started;
+          }
+        }
+
+        const content = delta.content ?? '';
+        if (content.length === 0) continue;
 
         timing.chunks += 1;
-        timing.chars += delta.length;
-        if (timing.firstTokenMs === null) timing.firstTokenMs = performance.now() - started;
-        yield delta;
+        timing.contentChunks += 1;
+        timing.chars += content.length;
+        if (timing.firstContentMs === null) {
+          timing.firstContentMs = performance.now() - started;
+        }
+        yield content;
       }
     }
   } finally {
