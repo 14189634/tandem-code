@@ -2,11 +2,19 @@
   "version": "2.0.0",
   "tasks": [
     {
-      "type": "npm",
-      "script": "build",
-      "label": "npm: build",
+      "label": "build",
+      "detail": "直接调 node 跑 esbuild，不经过 npm —— 避开 PowerShell 执行策略拦 npm.ps1 的问题",
+      "type": "shell",
+      "command": "node",
+      "args": ["esbuild.mjs"],
       "group": { "kind": "build", "isDefault": true },
-      "problemMatcher": []
+      "problemMatcher": [],
+      "options": {
+        "shell": {
+          "executable": "cmd.exe",
+          "args": ["/d", "/c"]
+        }
+      }
     }
   ]
 }
