@@ -77,6 +77,18 @@
       {
         "command": "tandem.suggestOptions",
         "title": "Tandem: 给我几个方案"
+      },
+      {
+        "command": "tandem.implementMarker",
+        "title": "Tandem: 生成 @tandem 实现"
+      },
+      {
+        "command": "tandem.rewriteSelection",
+        "title": "Tandem: 改写选中代码"
+      },
+      {
+        "command": "tandem.applyPending",
+        "title": "Tandem: 应用这个改动"
       }
     ],
     "keybindings": [
@@ -94,6 +106,11 @@
         "command": "tandem.explainSelection",
         "key": "ctrl+alt+e",
         "when": "editorTextFocus && editorHasSelection"
+      },
+      {
+        "command": "tandem.rewriteSelection",
+        "key": "ctrl+alt+r",
+        "when": "editorTextFocus && editorHasSelection && !editorReadonly"
       }
     ],
     "configuration": {
@@ -163,7 +180,8 @@
     "smoke:attr": "node --no-warnings test/smoke-attribution.mts",
     "smoke:m3": "node --no-warnings test/smoke-understand.mts",
     "smoke:m4": "node --no-warnings test/smoke-suggest.mts",
-    "check": "npm run typecheck && npm run build && npm run smoke && npm run smoke:diag && npm run smoke:attr && npm run smoke:m3 && npm run smoke:m4",
+    "smoke:m5": "node --no-warnings test/smoke-write.mts",
+    "check": "npm run typecheck && npm run build && npm run smoke && npm run smoke:diag && npm run smoke:attr && npm run smoke:m3 && npm run smoke:m4 && npm run smoke:m5",
     "package": "vsce package"
   },
   "devDependencies": {

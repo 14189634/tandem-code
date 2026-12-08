@@ -4,6 +4,7 @@ import { registerDiagnostics } from './commands/diagnostics';
 import { registerAttribute } from './commands/attribute';
 import { registerUnderstand } from './commands/understand';
 import { registerSuggest } from './commands/suggest';
+import { registerWrite } from './commands/write';
 import { registerDiagnosticsWatcher } from './verify/watcher';
 import { ExplainPanel } from './ui/panel';
 import { MapPanel } from './understand/map';
@@ -29,6 +30,7 @@ export function activate(context: vscode.ExtensionContext): void {
     registerAttribute(context, output),
     registerUnderstand(context, output),
     registerSuggest(context, output),
+    registerWrite(context, output),
   );
 
   output.appendLine(`[activate] Tandem Code 已激活 · VS Code ${vscode.version} · Node ${process.versions.node}`);

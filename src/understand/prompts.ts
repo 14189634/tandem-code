@@ -188,3 +188,88 @@ export function suggestOptionsPrompt(args: SuggestArgs): PromptSpec {
     maxTokens: 2400,
   };
 }
+
+// ---------------------------------------------------------------- M5 写代码
+
+export interface ImplementArgs {
+  file: string;
+  languageId: string;
+  instruction: string;
+  /** 注释上方已有的代码，只作上下文，不许重复输出 */
+  before: string;
+  /** 注释下方已存在的签名（若有），实现要按它来 */
+  signature: string;
+}
+
+export function implementMarkerPrompt(args: ImplementArgs): PromptSpec {
+  const signatureBlock = args.signature.trim()
+    ? `\n## 注释下方已有的签名（必须按它实现，不要另起名字）\n\`\`\`${args.languageId}\n${args.signature}\n\`\`\``
+    : '\n## 注释下方没有现成签名\n自己定签名，风格跟上面的代码保持一致。';
+
+  return {
+    system: [
+      '你是一个严格按注释写实现的人。用户在一个 `@tandem` 注释下面留了位置让你写实现。',
+      '',
+      '要求：',
+      '- **只输出代码**。不要 markdown 围栏，不要任何解释文字，不要「以下是实现」这类话。',
+      '- 输出能直接粘贴进去的完整代码：**包含函数签名和函数体**，缩进正确。',
+      '- 严格按注释里写的要求实现。注释没提的不要自己加。',
+      '- 跟随文件已有的风格：命名习惯、错误处理方式、注释语言都用一样的。',
+      '- 不要写 TODO，不要留 `// 省略`。做不完就写一个能跑的最小版本。',
+      '',
+      '不要做的事：',
+      '- 不要输出 `@tandem` 这行注释本身 —— 用户的那行注释会被原样保留。',
+      '- 不要重复输出注释上方的已有代码。',
+    ].join('\n'),
+    user: [
+      `文件 ${args.file}（${args.languageId}）`,
+      '',
+      '## 注释上方的代码（只作上下文，不要重复输出）',
+      '```' + args.languageId,
+      args.before.length > 0 ? args.before : '（文件开头，前面没有代码）',
+      '```',
+      '',
+      '## 需要你实现的注释',
+      `\`@tandem ${args.instruction || '（没写具体要求，按函数名和上下文实现）'}\``,
+      signatureBlock,
+    ].join('\n'),
+    maxTokens: 1500,
+  };
+}
+
+export interface RewriteArgs {
+  file: string;
+  languageId: string;
+  code: string;
+  instruction: string;
+  startLine: number;
+  endLine: number;
+}
+
+export function rewriteSelectionPrompt(args: RewriteArgs): PromptSpec {
+  return {
+    system: [
+      '你是一个只做指定改动的编辑器。用户选中一段代码并说明要怎么改，你只改他要求的部分。',
+      '',
+      '要求：',
+      '- **只输出改后的完整代码片段**。不要围栏，不要解释。',
+      '- 没被要求改的行**原样保留**。不要顺手优化、重命名、重排。',
+      '- 保持原有的缩进、空行、引号风格。',
+      '- 如果这个改动做不到或会破坏语义，输出一行 `// 做不到：<原因>` 而不是乱改。',
+      '',
+      '不要做的事：',
+      '- 不要改注释（除非用户明确要求改注释）。',
+      '- 不要引入新依赖。',
+      '- 不要重排 import / 调整无关代码的顺序。',
+    ].join('\n'),
+    user: [
+      `文件 ${args.file} 第 ${args.startLine}–${args.endLine} 行（${args.languageId}）`,
+      `要做的改动：${args.instruction}`,
+      '',
+      '```' + args.languageId,
+      args.code,
+      '```',
+    ].join('\n'),
+    maxTokens: 2000,
+  };
+}

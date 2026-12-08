@@ -26,12 +26,16 @@ export interface PendingChange {
   file: string;
   /** 0-based，含 */
   startLine: number;
-  /** 0-based，含 */
+  /** 0-based，含；startLine > endLine 表示纯插入（插在 startLine 之前） */
   endLine: number;
   code: string;
   title: string;
   languageId: string;
   createdAt: number;
+  /** 必须原样保留的注释行（M5 的 @tandem 保护） */
+  preserve?: string[];
+  /** 生成时该范围的原文快照；应用前比对，防止覆盖你在这期间的手改 */
+  originalSlice?: string;
 }
 
 interface SuggestState {
@@ -46,7 +50,12 @@ interface SuggestState {
 let state: SuggestState | undefined;
 let pending: PendingChange | undefined;
 
-/** 取走待应用的改动（M5 用），取走即清空 */
+/** 登记一条待应用的改动（M5 用） */
+export function setPendingChange(change: PendingChange): void {
+  pending = change;
+}
+
+/** 取走待应用的改动，取走即清空 */
 export function takePendingChange(): PendingChange | undefined {
   const p = pending;
   pending = undefined;

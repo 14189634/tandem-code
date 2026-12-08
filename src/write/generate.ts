@@ -1,0 +1,436 @@
+/**
+ * 写代码（M5）
+ *
+ * 两种入口：
+ *   ① `@tandem` 注释 —— 你在注释里写要求，在它下面生成实现
+ *   ② 选区改写 —— 选中一段，说怎么改
+ *
+ * 两条路都走同一个闭环：**生成 → diff 预览 → 你点应用 → 才落盘**。
+ * 没有任何路径会在你没确认的情况下改文件。
+ *
+ * 三道闸门，任何一道不过就拒绝写入：
+ *   ① 行号快照比对 —— 生成期间你改了文件，行号对不上就作废
+ *   ② 注释保留校验 —— 新文本里你的 `@tandem` 注释必须原样还在
+ *   ③ 非空校验 —— 生成的代码不能是空的或只剩一句"做不到"
+ */
+
+import * as vscode from 'vscode';
+import { resolveProvider } from '../config';
+import { chat } from '../llm/client';
+import { setPendingChange, takePendingChange, type PendingChange } from '../suggest/suggest';
+import { previewUri, setPreviewContent } from '../suggest/preview';
+import { ExplainPanel } from '../ui/panel';
+import { findInnermost } from '../verify/analyzer';
+import { implementMarkerPrompt, rewriteSelectionPrompt } from '../understand/prompts';
+import {
+  applyReplacement,
+  commentsPreserved,
+  findMarkers,
+  indentCode,
+  stripCodeFence,
+  type TandemMarker,
+} from './edit';
+
+const MIN_TIMEOUT_MS = 60_000;
+/** 生成时给模型看的上下文行数 */
+const CONTEXT_LINES = 25;
+
+// ---------------------------------------------------------------- ① @tandem
+
+export async function generateFromMarker(
+  ctx: vscode.ExtensionContext,
+  output: vscode.OutputChannel,
+  atLine?: number,
+): Promise<void> {
+  const editor = vscode.window.activeTextEditor;
+  if (!editor) {
+    void vscode.window.showInformationMessage('Tandem: 先打开一个文件');
+    return;
+  }
+  const doc = editor.document;
+  const markers = findMarkers(doc.getText());
+
+  if (markers.length === 0) {
+    void vscode.window.showInformationMessage(
+      'Tandem: 这个文件里没有 `@tandem` 注释。写一行 `// @tandem 实现 xxx` 再试',
+    );
+    return;
+  }
+
+  const marker = await pickMarker(markers, atLine ?? editor.selection.active.line);
+  if (!marker) return;
+
+  // ---- 确定替换范围 ----
+  const symbols = await symbolsOf(doc.uri);
+  const nextLine = Math.min(marker.line + 1, Math.max(0, doc.lineCount - 1));
+  const located = findInnermost(symbols, new vscode.Position(nextLine, marker.indent.length));
+
+  let startLine: number;
+  let endLine: number;
+  let signature = '';
+
+  if (located && located.symbol.range.start.line > marker.line) {
+    // 注释下面紧跟一个符号：整个替换掉（**注释行不在范围内**）
+    startLine = located.symbol.range.start.line;
+    endLine = located.symbol.range.end.line;
+    signature = signatureOf(doc, located.symbol);
+  } else {
+    // 注释在文件里、函数外，或者本身就在函数体内：纯插入
+    startLine = marker.line + 1;
+    endLine = marker.line;
+  }
+
+  // ---- 上下文 ----
+  const beforeFrom = Math.max(0, marker.line - CONTEXT_LINES);
+  const before = doc.getText(
+    new vscode.Range(beforeFrom, 0, marker.line, doc.lineAt(marker.line).text.length),
+  );
+
+  const spec = implementMarkerPrompt({
+    file: relPathOf(doc.uri) ?? doc.fileName,
+    languageId: doc.languageId,
+    instruction: marker.instruction,
+    before,
+    signature,
+  });
+
+  const code = await generate(ctx, output, spec, '正在按注释实现…');
+  if (!code) return;
+
+  const indented = indentCode(code, marker.indent);
+  register({
+    doc,
+    startLine,
+    endLine,
+    code: indented,
+    title: `@tandem ${marker.instruction || '实现'}`,
+    preserve: [marker.raw],
+    output,
+  });
+}
+
+// ---------------------------------------------------------------- ② 选区改写
+
+export async function rewriteSelection(
+  ctx: vscode.ExtensionContext,
+  output: vscode.OutputChannel,
+): Promise<void> {
+  const editor = vscode.window.activeTextEditor;
+  if (!editor) {
+    void vscode.window.showInformationMessage('Tandem: 先打开一个文件');
+    return;
+  }
+  const doc = editor.document;
+  if (editor.selection.isEmpty) {
+    void vscode.window.showInformationMessage('Tandem: 先选中要改的代码');
+    return;
+  }
+
+  const sel = editor.selection;
+  const startLine = sel.start.line;
+  let endLine = sel.end.line;
+  if (sel.end.character === 0 && endLine > startLine) endLine -= 1;
+
+  const code = doc.getText(new vscode.Range(startLine, 0, endLine, doc.lineAt(endLine).text.length));
+  if (code.trim().length === 0) {
+    void vscode.window.showInformationMessage('Tandem: 选中的是空内容');
+    return;
+  }
+
+  const instruction = await vscode.window.showInputBox({
+    title: 'Tandem: 怎么改这段代码？',
+    prompt: '说清要做什么。只想清理格式就写「只调整格式，不改逻辑」',
+    placeHolder: '例如：加错误处理 / 拆成两个函数 / 改成 async',
+    ignoreFocusOut: true,
+    validateInput: (v) => (v.trim().length === 0 ? '改动要求不能为空' : null),
+  });
+  if (instruction === undefined) {
+    output.appendLine('[write] 已取消');
+    return;
+  }
+
+  const spec = rewriteSelectionPrompt({
+    file: relPathOf(doc.uri) ?? doc.fileName,
+    languageId: doc.languageId,
+    code,
+    instruction,
+    startLine: startLine + 1,
+    endLine: endLine + 1,
+  });
+
+  const result = await generate(ctx, output, spec, '正在改写…');
+  if (!result) return;
+
+  // 模型说做不到时，不假装成功
+  if (/^\/\/\s*做不到[:：]/.test(result)) {
+    output.appendLine(`[write] 模型拒绝改动：${result}`);
+    void vscode.window.showWarningMessage(`Tandem: ${result.replace(/^\/\/\s*做不到[:：]\s*/, '做不到：')}`);
+    return;
+  }
+
+  const firstLineText = doc.lineAt(startLine).text;
+  const indent = ' '.repeat(firstLineText.length - firstLineText.trimStart().length);
+  register({
+    doc,
+    startLine,
+    endLine,
+    code: indentCode(result, indent),
+    title: `改写：${instruction.slice(0, 24)}`,
+    preserve: [],
+    output,
+  });
+}
+
+// ---------------------------------------------------------------- ③ 应用
+
+export async function applyPending(output: vscode.OutputChannel): Promise<void> {
+  const pending = takePendingChange();
+  if (!pending) {
+    void vscode.window.showInformationMessage(
+      'Tandem: 没有待应用的改动。先出方案或生成实现，选中后再来',
+    );
+    return;
+  }
+
+  let doc: vscode.TextDocument;
+  try {
+    doc = await vscode.workspace.openTextDocument(
+      vscode.Uri.joinPath(vscode.workspace.workspaceFolders?.[0]?.uri ?? vscode.Uri.file(''), pending.file),
+    );
+  } catch (err) {
+    void vscode.window.showErrorMessage(`Tandem: 打不开 ${pending.file}`);
+    output.appendLine(`[write] 打开失败：${err instanceof Error ? err.message : String(err)}`);
+    return;
+  }
+
+  // 闸门 ①：行号快照比对 —— 生成期间文件被改过就作废
+  const currentLines = doc.getText().split(/\r?\n/);
+  if (pending.endLine >= currentLines.length && pending.startLine >= currentLines.length) {
+    void vscode.window.showErrorMessage('Tandem: 文件已经变了，这次改动作废，请重新生成');
+    return;
+  }
+  if (pending.originalSlice !== undefined) {
+    const slice = currentLines.slice(pending.startLine, pending.endLine + 1).join('\n');
+    if (slice !== pending.originalSlice) {
+      output.appendLine('[write] 拒绝：目标范围的内容已经变了');
+      void vscode.window.showErrorMessage(
+        'Tandem: 你在这期间改了这段代码，为避免覆盖你的修改，这次改动作废',
+      );
+      return;
+    }
+  }
+
+  // 闸门 ②：注释保留校验（先算新文本再比对，不写进去再检查）
+  const updatedText = applyReplacement(doc.getText(), {
+    startLine: pending.startLine,
+    endLine: pending.endLine,
+    newText: pending.code,
+  });
+  if (!commentsPreserved(pending.preserve ?? [], updatedText)) {
+    output.appendLine('[write] 拒绝：新文本会破坏 @tandem 注释');
+    void vscode.window.showErrorMessage(
+      'Tandem: 生成的代码会动到你的 @tandem 注释，已拒绝写入。换个说法再试一次',
+    );
+    return;
+  }
+
+  // 闸门 ③：非空
+  if (pending.code.trim().length === 0) {
+    void vscode.window.showErrorMessage('Tandem: 生成结果是空的，已拒绝写入');
+    return;
+  }
+
+  const edit = new vscode.WorkspaceEdit();
+  if (pending.startLine > pending.endLine) {
+    edit.insert(doc.uri, new vscode.Position(pending.startLine, 0), `${pending.code}\n`);
+  } else {
+    const endText = doc.lineAt(Math.min(pending.endLine, doc.lineCount - 1)).text;
+    edit.replace(
+      doc.uri,
+      new vscode.Range(pending.startLine, 0, pending.endLine, endText.length),
+      pending.code,
+    );
+  }
+
+  const applied = await vscode.workspace.applyEdit(edit);
+  if (!applied) {
+    void vscode.window.showErrorMessage('Tandem: 应用失败（编辑器拒绝了这次编辑）');
+    return;
+  }
+
+  output.appendLine(`[write] 已应用「${pending.title}」到 ${pending.file}`);
+  await vscode.window.showTextDocument(doc, { preview: false });
+  void vscode.window.showInformationMessage(
+    `已应用「${pending.title}」—— Ctrl+Z 一次就能撤回`,
+  );
+}
+
+// ---------------------------------------------------------------- 内部
+
+interface RegisterArgs {
+  doc: vscode.TextDocument;
+  startLine: number;
+  endLine: number;
+  code: string;
+  title: string;
+  preserve: string[];
+  output: vscode.OutputChannel;
+}
+
+async function register(args: RegisterArgs): Promise<void> {
+  const { doc, startLine, endLine, code, title, preserve, output } = args;
+
+  const lines = doc.getText().split(/\r?\n/);
+  const after = [
+    ...lines.slice(0, startLine),
+    ...code.split('\n'),
+    ...lines.slice(endLine + 1),
+  ].join('\n');
+
+  const previewUriValue = previewUri(doc.fileName || 'preview.txt', String(Date.now()));
+  setPreviewContent(previewUriValue, after);
+
+  const originalSlice = startLine <= endLine ? lines.slice(startLine, endLine + 1).join('\n') : '';
+
+  setPendingChange({
+    file: relPathOf(doc.uri) ?? doc.fileName,
+    startLine,
+    endLine,
+    code,
+    title,
+    languageId: doc.languageId,
+    createdAt: Date.now(),
+    preserve,
+    originalSlice,
+  } satisfies PendingChange);
+
+  try {
+    await vscode.commands.executeCommand(
+      'vscode.diff',
+      doc.uri,
+      previewUriValue,
+      `Tandem 预览 · ${title}`,
+    );
+  } catch (err) {
+    output.appendLine(`[write] diff 打开失败：${err instanceof Error ? err.message : String(err)}`);
+  }
+
+  output.appendLine(`[write] 已生成「${title}」，等待确认（${code.split('\n').length} 行）`);
+
+  const action = await vscode.window.showInformationMessage(
+    `已生成「${title}」——先在右侧看差异，确认再应用`,
+    '应用',
+    '放弃',
+  );
+  if (action === '应用') {
+    await applyPending(output);
+  } else if (action === '放弃') {
+    takePendingChange();
+    output.appendLine('[write] 已放弃');
+  }
+}
+
+async function generate(
+  ctx: vscode.ExtensionContext,
+  output: vscode.OutputChannel,
+  spec: { system: string; user: string; maxTokens: number },
+  progressTitle: string,
+): Promise<string | undefined> {
+  const resolved = await resolveProvider(ctx);
+  if (!resolved.ok) {
+    void vscode.window
+      .showWarningMessage(`Tandem: ${resolved.reason}`, '现在配置')
+      .then((pick) => {
+        if (pick === '现在配置') void vscode.commands.executeCommand('tandem.setApiKey');
+      });
+    return undefined;
+  }
+
+  try {
+    const reply = await vscode.window.withProgress(
+      { location: vscode.ProgressLocation.Notification, title: `Tandem: ${progressTitle}`, cancellable: false },
+      () =>
+        chat({
+          baseUrl: resolved.config.baseUrl,
+          apiKey: resolved.config.apiKey,
+          sessionId: resolved.config.sessionId,
+          model: resolved.config.strongModel,
+          messages: [
+            { role: 'system', content: spec.system },
+            { role: 'user', content: spec.user },
+          ],
+          maxTokens: spec.maxTokens,
+          temperature: 0.2,
+          timeoutMs: Math.max(resolved.config.timeoutMs, MIN_TIMEOUT_MS),
+        }),
+    );
+
+    const code = stripCodeFence(reply.text);
+    if (code.trim().length === 0) {
+      void vscode.window.showWarningMessage('Tandem: 模型没有返回代码');
+      return undefined;
+    }
+    output.appendLine(
+      `[write] ${progressTitle} → ${code.split('\n').length} 行 · ${Math.round(reply.timing.firstContentMs ?? reply.timing.totalMs)} ms`,
+    );
+    return code;
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    output.appendLine(`[write] 生成失败：${msg}`);
+    void vscode.window.showErrorMessage(`Tandem 生成失败：${msg}`);
+    return undefined;
+  }
+}
+
+async function pickMarker(
+  markers: readonly TandemMarker[],
+  cursorLine: number,
+): Promise<TandemMarker | undefined> {
+  const exact = markers.find((m) => m.line === cursorLine);
+  if (exact) return exact;
+  if (markers.length === 1) return markers[0];
+
+  const pick = await vscode.window.showQuickPick(
+    markers.map((m) => ({
+      label: `第 ${m.line + 1} 行`,
+      description: m.instruction || '（未写要求）',
+      marker: m,
+    })),
+    { title: 'Tandem: 选一个 @tandem 注释', placeHolder: '这个文件里有多个标记' },
+  );
+  return pick?.marker;
+}
+
+function signatureOf(doc: vscode.TextDocument, symbol: vscode.DocumentSymbol): string {
+  const start = symbol.range.start.line;
+  const limit = Math.min(start + 6, symbol.range.end.line);
+  for (let i = start; i <= limit; i += 1) {
+    const text = doc.lineAt(i).text;
+    if (text.includes('{') || /\bfunction\b|\bdef\b|=>/.test(text) || text.trimEnd().endsWith(':')) {
+      return doc.getText(new vscode.Range(start, 0, i, text.length));
+    }
+  }
+  return doc.lineAt(start).text;
+}
+
+async function symbolsOf(uri: vscode.Uri): Promise<vscode.DocumentSymbol[]> {
+  try {
+    const result = await vscode.commands.executeCommand<vscode.DocumentSymbol[]>(
+      'vscode.executeDocumentSymbolProvider',
+      uri,
+    );
+    return Array.isArray(result) ? result.filter((s) => s !== undefined && s !== null) : [];
+  } catch {
+    return [];
+  }
+}
+
+function relPathOf(uri: vscode.Uri): string | undefined {
+  if (!vscode.workspace.getWorkspaceFolder(uri)) return undefined;
+  return vscode.workspace.asRelativePath(uri, false).replace(/\\/g, '/');
+}
+
+/** 供 CodeLens 复用的轻量判断 */
+export function hasMarkers(text: string): boolean {
+  return findMarkers(text).length > 0;
+}
