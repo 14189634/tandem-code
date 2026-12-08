@@ -109,6 +109,14 @@ export async function analyzeDiagnostics(
     result = { ...result, causes: applyReferenceCounts(result.causes, counts) };
   }
 
+  // ④ 把定义行补回根因，M6 批量修复要靠它定位
+  const withDefLines: RootCause[] = result.causes.map((c) => {
+    if (!c.symbol) return c;
+    const site = defSites.get(symbolKey(c.symbol));
+    return site ? { ...c, defLine: site.position.line } : c;
+  });
+  result = { ...result, causes: withDefLines };
+
   const elapsed = Date.now() - started;
   output.appendLine(
     `[归因] ${raw.length} 条诊断 → ${result.causes.length} 个根因 · 耗时 ${elapsed} ms` +

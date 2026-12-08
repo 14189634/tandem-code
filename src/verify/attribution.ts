@@ -79,6 +79,12 @@ export interface RootCause {
   inboundFiles: number | null;
   /** 1 = 优先修 */
   order: number;
+  /**
+   * 根因符号的**定义行**（0-based）。
+   * 只有 definition 级、且 LSP 真的跳到了定义才有。
+   * M6 的批量修复靠它定位到「去哪儿改」，但它**不参与聚类**（和行号纪律一致）。
+   */
+  defLine?: number;
 }
 
 export interface AttributionResult {

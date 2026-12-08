@@ -89,6 +89,15 @@
       {
         "command": "tandem.applyPending",
         "title": "Tandem: 应用这个改动"
+      },
+      {
+        "command": "tandem.batchFix",
+        "title": "Tandem: 批量修复根因（P3）",
+        "enablement": "config.tandem.p3.enabled"
+      },
+      {
+        "command": "tandem.revertSnapshot",
+        "title": "Tandem: 从快照恢复"
       }
     ],
     "keybindings": [
@@ -167,6 +176,11 @@
           "type": "boolean",
           "default": true,
           "description": "激活后等语言服务稳定，自动把当时的报错记为初始基线。关掉则需手动运行「Tandem: 把当前报错记为基线」。"
+        },
+        "tandem.p3.enabled": {
+          "type": "boolean",
+          "default": false,
+          "description": "开启 P3 批量修复。关闭时命令在面板里不出现。它会改你的代码，所以默认关闭——打开前请确认你接受「AI 直接改文件」这件事。每次都会先出影响清单、先存快照、改完做差分验收。"
         }
       }
     }
@@ -181,7 +195,8 @@
     "smoke:m3": "node --no-warnings test/smoke-understand.mts",
     "smoke:m4": "node --no-warnings test/smoke-suggest.mts",
     "smoke:m5": "node --no-warnings test/smoke-write.mts",
-    "check": "npm run typecheck && npm run build && npm run smoke && npm run smoke:diag && npm run smoke:attr && npm run smoke:m3 && npm run smoke:m4 && npm run smoke:m5",
+    "smoke:m6": "node --no-warnings test/smoke-snapshot.mts",
+    "check": "npm run typecheck && npm run build && npm run smoke && npm run smoke:diag && npm run smoke:attr && npm run smoke:m3 && npm run smoke:m4 && npm run smoke:m5 && npm run smoke:m6",
     "package": "vsce package"
   },
   "devDependencies": {
