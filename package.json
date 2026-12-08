@@ -47,6 +47,10 @@
         "title": "Tandem: 查看报错变化"
       },
       {
+        "command": "tandem.attributeDiagnostics",
+        "title": "Tandem: 分析报错根因"
+      },
+      {
         "command": "tandem.snapshotDiagnostics",
         "title": "Tandem: 把当前报错记为基线"
       },
@@ -119,7 +123,8 @@
     "typecheck": "tsc --noEmit",
     "smoke": "node --no-warnings test/smoke-llm.mts",
     "smoke:diag": "node --no-warnings test/smoke-diagnostics.mts",
-    "check": "npm run typecheck && npm run build && npm run smoke && npm run smoke:diag",
+    "smoke:attr": "node --no-warnings test/smoke-attribution.mts",
+    "check": "npm run typecheck && npm run build && npm run smoke && npm run smoke:diag && npm run smoke:attr",
     "package": "vsce package"
   },
   "devDependencies": {
