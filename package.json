@@ -51,6 +51,22 @@
         "title": "Tandem: 分析报错根因"
       },
       {
+        "command": "tandem.explainSelection",
+        "title": "Tandem: 解释选中代码"
+      },
+      {
+        "command": "tandem.explainFile",
+        "title": "Tandem: 这个文件是干什么的"
+      },
+      {
+        "command": "tandem.explainDiagnostic",
+        "title": "Tandem: 解释这个报错"
+      },
+      {
+        "command": "tandem.outline",
+        "title": "Tandem: 结构地图"
+      },
+      {
         "command": "tandem.snapshotDiagnostics",
         "title": "Tandem: 把当前报错记为基线"
       },
@@ -124,7 +140,8 @@
     "smoke": "node --no-warnings test/smoke-llm.mts",
     "smoke:diag": "node --no-warnings test/smoke-diagnostics.mts",
     "smoke:attr": "node --no-warnings test/smoke-attribution.mts",
-    "check": "npm run typecheck && npm run build && npm run smoke && npm run smoke:diag && npm run smoke:attr",
+    "smoke:m3": "node --no-warnings test/smoke-understand.mts",
+    "check": "npm run typecheck && npm run build && npm run smoke && npm run smoke:diag && npm run smoke:attr && npm run smoke:m3",
     "package": "vsce package"
   },
   "devDependencies": {

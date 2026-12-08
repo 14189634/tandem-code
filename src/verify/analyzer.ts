@@ -160,7 +160,7 @@ async function getSymbols(
   return symbols;
 }
 
-interface LocatedSymbol {
+export interface LocatedSymbol {
   symbol: vscode.DocumentSymbol;
   parent?: vscode.DocumentSymbol;
 }
@@ -170,7 +170,7 @@ interface LocatedSymbol {
  * 顺带返回直接父符号 —— VS Code 的 DocumentSymbol 没有 parent 指针，
  * 而 `Foo.bar` 和 `bar` 必须是两个不同的符号，否则聚类会把它们合成一个。
  */
-function findInnermost(
+export function findInnermost(
   symbols: readonly vscode.DocumentSymbol[],
   pos: vscode.Position,
 ): LocatedSymbol | undefined {

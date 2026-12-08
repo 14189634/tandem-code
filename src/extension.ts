@@ -2,7 +2,10 @@ import * as vscode from 'vscode';
 import { clearApiKey, promptAndStoreApiKey } from './config';
 import { registerDiagnostics } from './commands/diagnostics';
 import { registerAttribute } from './commands/attribute';
+import { registerUnderstand } from './commands/understand';
 import { registerDiagnosticsWatcher } from './verify/watcher';
+import { ExplainPanel } from './ui/panel';
+import { MapPanel } from './understand/map';
 
 const OUTPUT_NAME = 'Tandem Code';
 
@@ -23,11 +26,14 @@ export function activate(context: vscode.ExtensionContext): void {
     registerDiagnostics(context, output, status),
     registerDiagnosticsWatcher(context, output),
     registerAttribute(context, output),
+    registerUnderstand(context, output),
   );
 
   output.appendLine(`[activate] Tandem Code 已激活 · VS Code ${vscode.version} · Node ${process.versions.node}`);
 }
 
 export function deactivate(): void {
-  // 无需要清理的资源：所有 Disposable 已由 context.subscriptions 统一释放
+  // 面板持有 webview 与监听器，扩展停用时要主动关掉，否则会留下悬挂的 webview
+  ExplainPanel.disposeIfOpen();
+  MapPanel.disposeIfOpen();
 }
