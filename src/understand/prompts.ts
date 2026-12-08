@@ -134,3 +134,57 @@ export function diagnosticPrompt(args: DiagnosticArgs): PromptSpec {
     maxTokens: 600,
   };
 }
+
+// ---------------------------------------------------------------- M4 方案建议
+
+export interface SuggestArgs {
+  file: string;
+  startLine: number;
+  endLine: number;
+  languageId: string;
+  code: string;
+  /** 用户想改什么；空则取默认 */
+  intent?: string;
+  /** 已格式化的报错清单，可能为空串 */
+  diagnostics?: string;
+}
+
+export function suggestOptionsPrompt(args: SuggestArgs): PromptSpec {
+  const intent = args.intent?.trim() || '这段代码有什么值得改的地方';
+  const diagBlock = args.diagnostics?.trim()
+    ? `\n\n## 这段代码当前的报错\n${args.diagnostics.trim()}`
+    : '';
+
+  return {
+    system: [
+      '你是一个资深工程师。用户给你一段代码和一个诉求，你要给出 2–3 个**在策略上不同**的改法。',
+      '',
+      '只输出 JSON，不要任何解释文字，不要 markdown 围栏，不要前后缀：',
+      '{"options":[{"title":"","summary":"","cost":"","risk":"","code":"","language":"","recommended":false}]}',
+      '',
+      '字段要求：',
+      '- title：一句话概括这个改法，不超过 20 字。',
+      '- summary：这个改法具体做什么，2–3 句。',
+      '- cost：要动多少地方、要不要改对外接口、有没有连锁修改。给个数量级。',
+      '- risk：这么做最可能出什么问题。如果确实没什么风险，写「风险低」而不是空着。',
+      '- code：能直接替换原文的完整代码片段。**不要写「// 省略」「…」这类占位**。',
+      '- language：代码语言标识（如 typescript / python）。',
+      '- recommended：只有一个方案可以标 true。',
+      '',
+      '方案之间的关系：',
+      '- 第一个通常是**最小改动**（改一处就能跑）。',
+      '- 最后一个通常是**更彻底**但代价更大的（要动接口或调用方）。',
+      '- 不要给出"同一件事换个措辞"的方案 —— 那不算两个方案。',
+    ].join('\n'),
+    user: [
+      `文件 ${args.file} 第 ${args.startLine}–${args.endLine} 行（${args.languageId}）`,
+      `诉求：${intent}`,
+      diagBlock,
+      '',
+      '```' + args.languageId,
+      args.code,
+      '```',
+    ].join('\n'),
+    maxTokens: 2400,
+  };
+}

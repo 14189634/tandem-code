@@ -73,6 +73,27 @@
       {
         "command": "tandem.clearDiagnosticsBaseline",
         "title": "Tandem: 清除报错基线"
+      },
+      {
+        "command": "tandem.suggestOptions",
+        "title": "Tandem: 给我几个方案"
+      }
+    ],
+    "keybindings": [
+      {
+        "command": "tandem.suggestOptions",
+        "key": "ctrl+alt+k",
+        "when": "editorTextFocus && !editorReadonly"
+      },
+      {
+        "command": "tandem.outline",
+        "key": "ctrl+alt+m",
+        "when": "editorTextFocus"
+      },
+      {
+        "command": "tandem.explainSelection",
+        "key": "ctrl+alt+e",
+        "when": "editorTextFocus && editorHasSelection"
       }
     ],
     "configuration": {
@@ -141,7 +162,8 @@
     "smoke:diag": "node --no-warnings test/smoke-diagnostics.mts",
     "smoke:attr": "node --no-warnings test/smoke-attribution.mts",
     "smoke:m3": "node --no-warnings test/smoke-understand.mts",
-    "check": "npm run typecheck && npm run build && npm run smoke && npm run smoke:diag && npm run smoke:attr && npm run smoke:m3",
+    "smoke:m4": "node --no-warnings test/smoke-suggest.mts",
+    "check": "npm run typecheck && npm run build && npm run smoke && npm run smoke:diag && npm run smoke:attr && npm run smoke:m3 && npm run smoke:m4",
     "package": "vsce package"
   },
   "devDependencies": {

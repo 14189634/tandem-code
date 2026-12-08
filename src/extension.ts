@@ -3,6 +3,7 @@ import { clearApiKey, promptAndStoreApiKey } from './config';
 import { registerDiagnostics } from './commands/diagnostics';
 import { registerAttribute } from './commands/attribute';
 import { registerUnderstand } from './commands/understand';
+import { registerSuggest } from './commands/suggest';
 import { registerDiagnosticsWatcher } from './verify/watcher';
 import { ExplainPanel } from './ui/panel';
 import { MapPanel } from './understand/map';
@@ -27,6 +28,7 @@ export function activate(context: vscode.ExtensionContext): void {
     registerDiagnosticsWatcher(context, output),
     registerAttribute(context, output),
     registerUnderstand(context, output),
+    registerSuggest(context, output),
   );
 
   output.appendLine(`[activate] Tandem Code 已激活 · VS Code ${vscode.version} · Node ${process.versions.node}`);
@@ -34,6 +36,7 @@ export function activate(context: vscode.ExtensionContext): void {
 
 export function deactivate(): void {
   // 面板持有 webview 与监听器，扩展停用时要主动关掉，否则会留下悬挂的 webview
+  ExplainPanel.onAction(undefined);
   ExplainPanel.disposeIfOpen();
   MapPanel.disposeIfOpen();
 }

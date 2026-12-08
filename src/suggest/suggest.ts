@@ -1,0 +1,327 @@
+/**
+ * 方案建议（M4）
+ *
+ * 流程：选中一段 → 说想改什么 → 拿到 2–3 个策略不同的方案 → 选一个 → 看 diff 预览。
+ * **M4 到预览为止，不落盘**。真正应用是 M5 的事，而且必须由用户点确认。
+ *
+ * 这里用 strongModel：方案质量比速度重要，这个操作本来也不是高频。
+ */
+
+import * as vscode from 'vscode';
+import { resolveProvider } from '../config';
+import { chat } from '../llm/client';
+import { ExplainPanel } from '../ui/panel';
+import { findInnermost } from '../verify/analyzer';
+import { suggestOptionsPrompt } from '../understand/prompts';
+import { describeOptions, parseOptions, type SuggestOption } from './options';
+import { previewUri, setPreviewContent } from './preview';
+
+/** 方案生成比解释慢得多，给的超时至少 60 秒 */
+const MIN_TIMEOUT_MS = 60_000;
+/** 附件里最多列几条报错 */
+const MAX_DIAGNOSTICS_IN_PROMPT = 8;
+
+export interface PendingChange {
+  /** 工作区相对路径 */
+  file: string;
+  /** 0-based，含 */
+  startLine: number;
+  /** 0-based，含 */
+  endLine: number;
+  code: string;
+  title: string;
+  languageId: string;
+  createdAt: number;
+}
+
+interface SuggestState {
+  file: string;
+  uri: vscode.Uri;
+  startLine: number;
+  endLine: number;
+  languageId: string;
+  options: SuggestOption[];
+}
+
+let state: SuggestState | undefined;
+let pending: PendingChange | undefined;
+
+/** 取走待应用的改动（M5 用），取走即清空 */
+export function takePendingChange(): PendingChange | undefined {
+  const p = pending;
+  pending = undefined;
+  return p;
+}
+
+/** 只读查看当前待应用的改动 */
+export function peekPendingChange(): PendingChange | undefined {
+  return pending;
+}
+
+// ---------------------------------------------------------------- 出方案
+
+export async function suggestOptions(
+  ctx: vscode.ExtensionContext,
+  output: vscode.OutputChannel,
+): Promise<void> {
+  const editor = vscode.window.activeTextEditor;
+  if (!editor) {
+    void vscode.window.showInformationMessage('Tandem: 先打开一个文件');
+    return;
+  }
+  const doc = editor.document;
+  if (!vscode.workspace.getWorkspaceFolder(doc.uri)) {
+    void vscode.window.showInformationMessage('Tandem: 只能分析工作区内的文件');
+    return;
+  }
+  const rel = vscode.workspace.asRelativePath(doc.uri, false).replace(/\\/g, '/');
+
+  // ---- 确定范围 ----
+  let startLine: number;
+  let endLine: number;
+  const sel = editor.selection;
+
+  if (!sel.isEmpty) {
+    startLine = sel.start.line;
+    endLine = sel.end.line;
+    // 选到下一行行首时，那一行其实没被选中
+    if (sel.end.character === 0 && endLine > startLine) endLine -= 1;
+  } else {
+    const symbols = await symbolsOf(doc.uri);
+    const located = findInnermost(symbols, sel.active);
+    if (!located) {
+      void vscode.window.showInformationMessage('Tandem: 请先选中要改的代码，或把光标放进一个函数里');
+      return;
+    }
+    startLine = located.symbol.range.start.line;
+    endLine = located.symbol.range.end.line;
+  }
+
+  const code = doc.getText(
+    new vscode.Range(startLine, 0, endLine, doc.lineAt(endLine).text.length),
+  );
+  if (code.trim().length === 0) {
+    void vscode.window.showInformationMessage('Tandem: 选中的是空内容');
+    return;
+  }
+
+  // ---- 问意图（可留空） ----
+  const intent = await vscode.window.showInputBox({
+    title: 'Tandem: 想改什么？',
+    prompt: '留空 = 让我看看这段代码有什么值得改的（回车即可）',
+    placeHolder: '例如：太长想拆开 / 想加错误处理 / 想减少重复',
+    ignoreFocusOut: true,
+  });
+  if (intent === undefined) {
+    output.appendLine('[suggest] 已取消');
+    return;
+  }
+
+  // ---- 收集该范围内的报错 ----
+  const diagnostics = formatDiagnostics(doc, startLine, endLine);
+
+  // ---- 调模型 ----
+  const resolved = await resolveProvider(ctx);
+  if (!resolved.ok) {
+    void vscode.window
+      .showWarningMessage(`Tandem: ${resolved.reason}`, '现在配置')
+      .then((pick) => {
+        if (pick === '现在配置') void vscode.commands.executeCommand('tandem.setApiKey');
+      });
+    return;
+  }
+
+  const spec = suggestOptionsPrompt({
+    file: rel,
+    startLine: startLine + 1,
+    endLine: endLine + 1,
+    languageId: doc.languageId,
+    code,
+    intent,
+    diagnostics,
+  });
+
+  let raw = '';
+  let elapsed = 0;
+  try {
+    const reply = await vscode.window.withProgress(
+      { location: vscode.ProgressLocation.Notification, title: 'Tandem: 正在想方案…', cancellable: false },
+      () =>
+        chat({
+          baseUrl: resolved.config.baseUrl,
+          apiKey: resolved.config.apiKey,
+          sessionId: resolved.config.sessionId,
+          model: resolved.config.strongModel,
+          messages: [
+            { role: 'system', content: spec.system },
+            { role: 'user', content: spec.user },
+          ],
+          maxTokens: spec.maxTokens,
+          temperature: 0.3,
+          timeoutMs: Math.max(resolved.config.timeoutMs, MIN_TIMEOUT_MS),
+        }),
+    );
+    raw = reply.text;
+    elapsed = Math.round(reply.timing.firstContentMs ?? reply.timing.totalMs);
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    output.appendLine(`[suggest] 请求失败：${msg}`);
+    void vscode.window.showErrorMessage(`Tandem 方案生成失败：${msg}`);
+    return;
+  }
+
+  if (raw.trim().length === 0) {
+    void vscode.window.showWarningMessage('Tandem: 模型没有返回内容');
+    return;
+  }
+
+  // ---- 解析 ----
+  const parsed = parseOptions(raw);
+  if (!parsed.ok) {
+    output.appendLine(`[suggest] 解析失败：${parsed.reason}`);
+    output.appendLine(`[suggest] 原文前 200 字：${raw.slice(0, 200)}`);
+    ExplainPanel.show({
+      title: `方案建议 · ${rel}:${startLine + 1}`,
+      markdown: raw,
+      meta: `⚠ 没能解析成结构化方案（${parsed.reason}）· 下面是模型原话`,
+    });
+    return;
+  }
+
+  output.appendLine(
+    `[suggest] ${parsed.options.length} 个方案${parsed.ignored > 0 ? `（丢弃 ${parsed.ignored} 个结构不完整的）` : ''}：${describeOptions(parsed.options)}`,
+  );
+
+  state = {
+    file: rel,
+    uri: doc.uri,
+    startLine,
+    endLine,
+    languageId: doc.languageId,
+    options: parsed.options,
+  };
+
+  if (parsed.options.length < 2) {
+    void vscode.window.showWarningMessage(
+      `Tandem: 只拿到了 ${parsed.options.length} 个方案（预期至少 2 个）`,
+    );
+  }
+
+  ExplainPanel.show({
+    title: `方案建议 · ${rel}:${startLine + 1}–${endLine + 1}`,
+    markdown: '',
+    meta: `${resolved.config.strongModel} · ${elapsed} ms · ${parsed.options.length} 个方案`,
+    options: parsed.options.map((o) => ({ ...o })),
+  });
+}
+
+// ---------------------------------------------------------------- 选方案
+
+export async function useOption(
+  _ctx: vscode.ExtensionContext,
+  output: vscode.OutputChannel,
+  index: number,
+): Promise<void> {
+  if (!state) {
+    void vscode.window.showInformationMessage('Tandem: 先运行一次「Tandem: 给我几个方案」');
+    return;
+  }
+  const opt = state.options[index];
+  if (!opt) {
+    void vscode.window.showWarningMessage(`Tandem: 没有第 ${index + 1} 个方案`);
+    return;
+  }
+  if (opt.code.trim().length === 0) {
+    void vscode.window.showInformationMessage(`「${opt.title}」没有给出可替换的代码片段，只能作为方向参考`);
+    return;
+  }
+
+  pending = {
+    file: state.file,
+    startLine: state.startLine,
+    endLine: state.endLine,
+    code: opt.code,
+    title: opt.title,
+    languageId: state.languageId,
+    createdAt: Date.now(),
+  };
+
+  await showPreview(state.uri, state.startLine, state.endLine, opt.code, opt.title, output);
+  output.appendLine(`[suggest] 已选中「${opt.title}」，等待确认应用`);
+
+  void vscode.window.showInformationMessage(
+    `已选中「${opt.title}」—— 右侧是差异预览，确认后运行「Tandem: 应用这个方案」`,
+  );
+}
+
+// ---------------------------------------------------------------- 内部
+
+async function showPreview(
+  uri: vscode.Uri,
+  startLine: number,
+  endLine: number,
+  code: string,
+  title: string,
+  output: vscode.OutputChannel,
+): Promise<void> {
+  let doc: vscode.TextDocument;
+  try {
+    doc = await vscode.workspace.openTextDocument(uri);
+  } catch {
+    void vscode.window.showWarningMessage('Tandem: 打不开源文件，预览已跳过');
+    return;
+  }
+
+  const lines = doc.getText().split(/\r?\n/);
+  const after = [
+    ...lines.slice(0, startLine),
+    ...code.split('\n'),
+    ...lines.slice(endLine + 1),
+  ].join('\n');
+
+  const previewUriValue = previewUri(doc.fileName || 'preview.txt', String(Date.now()));
+  setPreviewContent(previewUriValue, after);
+
+  try {
+    await vscode.commands.executeCommand(
+      'vscode.diff',
+      doc.uri,
+      previewUriValue,
+      `Tandem 预览 · ${title}`,
+    );
+  } catch (err) {
+    output.appendLine(
+      `[suggest] diff 打开失败：${err instanceof Error ? err.message : String(err)}`,
+    );
+  }
+}
+
+async function symbolsOf(uri: vscode.Uri): Promise<vscode.DocumentSymbol[]> {
+  try {
+    const result = await vscode.commands.executeCommand<vscode.DocumentSymbol[]>(
+      'vscode.executeDocumentSymbolProvider',
+      uri,
+    );
+    return Array.isArray(result) ? result.filter((s) => s !== undefined && s !== null) : [];
+  } catch {
+    return [];
+  }
+}
+
+function formatDiagnostics(doc: vscode.TextDocument, startLine: number, endLine: number): string {
+  const diags = vscode.languages
+    .getDiagnostics(doc.uri)
+    .filter((d) => d.range.start.line >= startLine && d.range.start.line <= endLine);
+  if (diags.length === 0) return '';
+  return diags
+    .slice(0, MAX_DIAGNOSTICS_IN_PROMPT)
+    .map((d) => `L${d.range.start.line + 1} [${codeString(d.code)}] ${d.message}`)
+    .join('\n');
+}
+
+function codeString(code: vscode.Diagnostic['code']): string {
+  if (code === undefined) return '';
+  if (typeof code === 'string') return code;
+  if (typeof code === 'number') return String(code);
+  return String(code.value);
+}
