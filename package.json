@@ -177,6 +177,17 @@
           "default": true,
           "description": "激活后等语言服务稳定，自动把当时的报错记为初始基线。关掉则需手动运行「Tandem: 把当前报错记为基线」。"
         },
+        "tandem.diagnostics.minSeverity": {
+          "type": "string",
+          "enum": ["error", "warning", "all"],
+          "enumDescriptions": [
+            "只归因错误（推荐）—— 警告往往成百上千条，会把真正的错误挤出视野",
+            "错误 + 警告一起归因",
+            "连提示（Hint）也算进来"
+          ],
+          "default": "error",
+          "description": "归因时只看这个级别以上的诊断。真实项目里 markdownlint、eslint 能刷出几百条格式警告，一条格式警告和一条类型错误的修复价值天差地别。"
+        },
         "tandem.p3.enabled": {
           "type": "boolean",
           "default": false,

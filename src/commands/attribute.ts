@@ -15,10 +15,10 @@ export function registerAttribute(
 ): vscode.Disposable {
   return vscode.commands.registerCommand('tandem.attributeDiagnostics', async () => {
     output.show(true);
-    const scope =
-      vscode.workspace.getConfiguration('tandem.diagnostics').get<string>('scope') === 'all'
-        ? 'all'
-        : 'workspace';
+    const cfg = vscode.workspace.getConfiguration('tandem.diagnostics');
+    const scope = cfg.get<string>('scope') === 'all' ? 'all' : 'workspace';
+    const raw = cfg.get<string>('minSeverity') ?? 'error';
+    const minSeverity = raw === 'all' || raw === 'warning' ? raw : 'error';
 
     output.appendLine('');
     output.appendLine('================ 开始归因 ================');
@@ -27,7 +27,7 @@ export function registerAttribute(
     try {
       result = await vscode.window.withProgress(
         { location: vscode.ProgressLocation.Window, title: 'Tandem: 正在分析报错根因…' },
-        () => analyzeDiagnostics({ scope }, output),
+        () => analyzeDiagnostics({ scope, minSeverity }, output),
       );
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
@@ -37,8 +37,10 @@ export function registerAttribute(
     }
 
     if (result.totalDiagnostics === 0) {
-      output.appendLine('当前没有报错，不用归因。');
-      void vscode.window.showInformationMessage('Tandem: 当前没有报错');
+      // 不能断言「没有报错」：也可能是压根没读到诊断（没打开文件夹、文件不属于工作区、
+      // 语言服务没接管）。analyzeDiagnostics 已把自检步骤打在上面几行，这里只做中性收尾。
+      output.appendLine('本次未读到诊断，未做归因。自检见上方。');
+      void vscode.window.showInformationMessage('Tandem: 未读到诊断 —— 输出面板里有自检提示');
       return;
     }
 

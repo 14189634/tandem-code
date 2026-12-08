@@ -290,6 +290,46 @@ console.log('\n用例 15 · 混合场景：强弱归因并存');
   ok(r.totalFiles === 2, '诊断分布在 2 个文件（src/a.ts + x.ts）', r.totalFiles);
 }
 
+// ---------------------------------------------------------------- 用例 16
+console.log('\n用例 16 · 错误压过警告（真实回归：markdownlint 噪声不许挤掉类型错误）');
+{
+  const docHeading = sym('具体实施.md', '## 8. 第二阶段', 'variable');
+  const userId = sym('sandbox/user-model.ts', 'id', 'property', 'User');
+
+  const r = clusterByRootCause([
+    // 6 条 Markdown 格式警告，全落在一个文档标题上
+    ...Array.from({ length: 6 }, () =>
+      mk({
+        file: '具体实施.md',
+        code: 'MD060',
+        message: 'Table column style',
+        severity: 'warning',
+        enclosing: docHeading,
+      }),
+    ),
+    // 3 条真实类型错误，定义跳转到 User.id
+    ...Array.from({ length: 3 }, (_, i) =>
+      mk({
+        file: `u${i}.ts`,
+        code: 'TS2322',
+        message: 'Type string is not assignable',
+        severity: 'error',
+        defined: userId,
+      }),
+    ),
+  ]);
+
+  ok(r.causes.length === 2, '仍是两个根因', r.causes.length);
+  ok(
+    r.causes[0]?.symbol?.name === 'id',
+    '错误数多的排第一 —— 即使它总条数更少（3 < 6）',
+    r.causes[0]?.symbol?.name,
+  );
+  ok(r.causes[0]?.diagnostics.length === 3, '第一名扛 3 条错误', r.causes[0]?.diagnostics.length);
+  ok(r.causes[1]?.diagnostics.length === 6, '6 条格式警告退居第二', r.causes[1]?.diagnostics.length);
+  ok(r.causes[0]?.order === 1 && r.causes[1]?.order === 2, 'order 重排后仍然连续');
+}
+
 // ---------------------------------------------------------------- 收尾
 console.log('\n────────────────────────────');
 if (failures.length === 0) {

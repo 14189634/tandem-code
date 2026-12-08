@@ -193,8 +193,25 @@ export function clusterByRootCause(anchors: readonly DiagnosticAnchor[]): Attrib
 
 const ATTRIBUTION_RANK: Record<AttributionKind, number> = { definition: 3, enclosing: 2, coarse: 1 };
 
-/** 排序：能消掉最多红的优先 → 扇入大的优先 → 强归因优先 → id 字典序兜底 */
+function countErrors(c: RootCause): number {
+  let n = 0;
+  for (const d of c.diagnostics) if (d.severity === 'error') n += 1;
+  return n;
+}
+
+/**
+ * 排序：能消掉最多**错误**的优先 → 总条数多者优先 → 扇入大的优先 → 强归因优先 → id 字典序兜底。
+ *
+ * 第一键必须是错误数，不是总条数。真实项目里 markdownlint / eslint 能刷出几百条警告，
+ * 一条「表格管道风格」警告和一条「类型不匹配」错误在用户那里的分量天差地别。
+ * 少了这一键，一个装 14 条格式警告的 Markdown 标题会稳稳压住扛着 9 条类型错误的 User.id ——
+ * 数字上它确实"扛得更多"，但那 14 条一条都不值得修。
+ */
 function compareCauses(a: RootCause, b: RootCause): number {
+  const ae = countErrors(a);
+  const be = countErrors(b);
+  if (be !== ae) return be - ae;
+
   if (b.diagnostics.length !== a.diagnostics.length) return b.diagnostics.length - a.diagnostics.length;
   const ar = a.inboundRefs ?? -1;
   const br = b.inboundRefs ?? -1;

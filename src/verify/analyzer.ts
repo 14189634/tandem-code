@@ -37,6 +37,13 @@ export interface AnalyzeOptions {
   scope: 'workspace' | 'all';
   maxDefinitionLookups?: number;
   token?: vscode.CancellationToken;
+  /**
+   * 只归因到这个严重度以上。缺省 'all'（纯函数层保持中立，默认值由调用方从设置读）。
+   *
+   * 'error' → 只算错误；'warning' → 错误 + 警告；'all' → 连提示也算。
+   * 真实项目里 markdownlint/eslint 能刷出几百条警告，不滤掉就会把真正的错误挤出视野。
+   */
+  minSeverity?: 'error' | 'warning' | 'all';
 }
 
 /** 定义位置缓存：查引用时需要「符号定义在哪个位置」 */
@@ -50,8 +57,10 @@ export async function analyzeDiagnostics(
   output: vscode.OutputChannel,
 ): Promise<AttributionResult> {
   const started = Date.now();
-  const raw = collectRaw(options.scope);
+  const raw = collectRaw(options.scope, output, options.minSeverity);
   if (raw.length === 0) {
+    // 空结果必须自证：否则「算法没算出根因」和「根本没读到诊断」在用户那里长得一样
+    reportEmpty(output);
     return { causes: [], totalDiagnostics: 0, totalFiles: 0, attributedCount: 0, coarseCount: 0 };
   }
 
@@ -133,15 +142,89 @@ interface RawItem {
   diag: vscode.Diagnostic;
 }
 
-function collectRaw(scope: 'workspace' | 'all'): RawItem[] {
+/** 按严重度闸门判断一条诊断要不要计入归因 */
+function passesSeverity(
+  severity: vscode.DiagnosticSeverity | undefined,
+  min: 'error' | 'warning' | 'all',
+): boolean {
+  if (min === 'all') return true;
+  if (severity === vscode.DiagnosticSeverity.Error) return true;
+  return min === 'warning' && severity === vscode.DiagnosticSeverity.Warning;
+}
+
+function collectRaw(
+  scope: 'workspace' | 'all',
+  output?: vscode.OutputChannel,
+  minSeverity: 'error' | 'warning' | 'all' = 'all',
+): RawItem[] {
   const out: RawItem[] = [];
+  let allFiles = 0;
+  let allDiags = 0;
+  let keptFiles = 0;
+  let filteredBySeverity = 0;
+  const sample: string[] = [];
+
+  // 没打开文件夹时，任何文件都是「游离文件」，getWorkspaceFolder 一律返回 undefined。
+  // 此时若仍守着 scope=workspace，会把全部诊断滤成空 —— 用户看到的是「功能不工作」。
+  // 所以降级到 all，并在输出里说明，不静默改行为。
+  const hasFolder = (vscode.workspace.workspaceFolders ?? []).length > 0;
+  const effective = scope === 'workspace' && !hasFolder ? 'all' : scope;
+
   for (const [uri, diags] of vscode.languages.getDiagnostics()) {
     if (diags.length === 0) continue;
-    if (scope !== 'all' && !vscode.workspace.getWorkspaceFolder(uri)) continue;
-    for (const diag of diags) out.push({ uri, diag });
+    allFiles += 1;
+    allDiags += diags.length;
+    if (effective !== 'all' && !vscode.workspace.getWorkspaceFolder(uri)) continue;
+
+    const kept: vscode.Diagnostic[] = [];
+    for (const diag of diags) {
+      if (passesSeverity(diag.severity, minSeverity)) kept.push(diag);
+      else filteredBySeverity += 1;
+    }
+    if (kept.length === 0) continue;
+
+    keptFiles += 1;
+    if (sample.length < 8) {
+      sample.push(`${vscode.workspace.asRelativePath(uri, false)}(${kept.length})`);
+    }
+    for (const diag of kept) out.push({ uri, diag });
+  }
+
+  if (output) {
+    output.appendLine(`[归因] 读到诊断：${allFiles} 个文件 / ${allDiags} 条（scope=${scope}）`);
+    if (!hasFolder) {
+      output.appendLine('[归因] 当前没有打开文件夹，scope 已降级为 all —— 游离文件也会被归因。');
+    } else if (allFiles > keptFiles) {
+      output.appendLine(`[归因] 其中工作区内 ${keptFiles} 个文件（其余在工作区外，已按 scope 跳过）`);
+    }
+    if (filteredBySeverity > 0) {
+      output.appendLine(
+        `[归因] 按 minSeverity=${minSeverity} 滤掉 ${filteredBySeverity} 条低级别提示` +
+          '（要连着警告一起看，改设置 tandem.diagnostics.minSeverity）',
+      );
+    }
+    if (sample.length > 0) output.appendLine(`[归因] 参与归因的文件：${sample.join('  ')}`);
   }
   return out;
 }
+
+/**
+ * 读到 0 条诊断时的自检报告。
+ *
+ * 这一段的全部意义：把「算法没算出根因」和「根本没读到诊断」这两件事分开。
+ * 少了它，两种情况在用户眼里都是「当前没有报错」，而后者其实是环境问题。
+ */
+function reportEmpty(output: vscode.OutputChannel): void {
+  const folders = (vscode.workspace.workspaceFolders ?? []).map((f) => f.uri.fsPath);
+  output.appendLine('[归因] 没有读到任何诊断。');
+  output.appendLine(`[归因] 当前工作区根：${folders.length ? folders.join('  |  ') : '（没有打开文件夹）'}`);
+  output.appendLine('       自检顺序：');
+  output.appendLine('       ① 「扩展开发宿主」窗口里按 Ctrl+Shift+M 打开问题面板 —— 那里有几条红？');
+  output.appendLine('       ② 若那里同样为 0：出问题的文件没被 TypeScript 服务接管。');
+  output.appendLine('          在宿主窗口里重新打开那个文件（不是原窗口），或按 Ctrl+Shift+P 跑 TypeScript: 重启 TS 服务器。');
+  output.appendLine('       ③ 若那里有红而这里为 0：语言服务没把诊断报给 VS Code，检查文件是否在工作区内。');
+}
+
 
 // ---------------------------------------------------------------- 符号
 
