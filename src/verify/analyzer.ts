@@ -15,6 +15,9 @@
  */
 
 import * as vscode from 'vscode';
+import * as fs from 'node:fs';
+import * as os from 'node:os';
+import * as path from 'node:path';
 import {
   applyReferenceCounts,
   clusterByRootCause,
@@ -28,6 +31,8 @@ import {
 import { makeKey, normalizeCode, normalizeMessage, normalizePath, type Severity } from './diagnostics';
 
 const CONCURRENCY = 8;
+/** 本次扩展宿主会话内第几次归因 —— 冷启动与热态的差别靠它区分 */
+let runSeq = 0;
 /** 超过这么多条诊断就不逐条查定义了 —— LSP 会拖到几秒以上 */
 const DEFAULT_MAX_DEFINITION_LOOKUPS = 300;
 /** 诊断 range 覆盖的文本超过这个长度，就不在里面找词了（多半是整个函数） */
@@ -56,8 +61,10 @@ export async function analyzeDiagnostics(
   options: AnalyzeOptions,
   output: vscode.OutputChannel,
 ): Promise<AttributionResult> {
+  runSeq += 1;
   const started = Date.now();
   const raw = collectRaw(options.scope, output, options.minSeverity);
+  const tCollect = Date.now();
   if (raw.length === 0) {
     // 空结果必须自证：否则「算法没算出根因」和「根本没读到诊断」在用户那里长得一样
     reportEmpty(output);
@@ -104,6 +111,7 @@ export async function analyzeDiagnostics(
   });
 
   let result = clusterByRootCause(anchors);
+  const tAttr = Date.now();
 
   // ③ 只给强归因的根因查扇入（enclosing/coarse 查引用没有意义）
   const targets = result.causes.filter((c) => c.attribution === 'definition' && c.symbol);
@@ -126,13 +134,56 @@ export async function analyzeDiagnostics(
   });
   result = { ...result, causes: withDefLines };
 
-  const elapsed = Date.now() - started;
+  const tRefs = Date.now();
+  const elapsed = tRefs - started;
+
+  // 分段耗时。冷启动时 tsserver 首次响应要付整个 project 加载的代价，
+  // 而这件事从「总耗时 2 秒」这一个数字上看不出来 —— 只有拆开才知道钱花在哪。
+  const seg = {
+    collect: tCollect - started,
+    symbol: tAttr - tCollect,
+    refs: tRefs - tAttr,
+  };
   output.appendLine(
     `[归因] ${raw.length} 条诊断 → ${result.causes.length} 个根因 · 耗时 ${elapsed} ms` +
       (skippedLookups > 0 ? ` · ${skippedLookups} 条未做定义跳转（超过 ${limit} 条上限）` : ''),
   );
+  output.appendLine(
+    `[归因] 分段：采集 ${seg.collect}ms · 符号+定义 ${seg.symbol}ms · 扇入引用 ${seg.refs}ms` +
+      ` · 本次会话第 ${runSeq} 次`,
+  );
+  writeLatencyLog({
+    seq: runSeq,
+    diags: raw.length,
+    causes: result.causes.length,
+    collectMs: seg.collect,
+    symbolMs: seg.symbol,
+    refsMs: seg.refs,
+    totalMs: elapsed,
+  });
 
   return result;
+}
+
+/**
+ * 把每次归因的耗时追加到 .tandem/logs/latency.log（一行一条 JSON）。
+ *
+ * 存在的理由很具体：用户感知到的「慢」只有一个总数，而「冷启动」和「算法笨」
+ * 在总数上长得一模一样。落盘之后，跑几次就能拿第 1 次和第 2 次的差证明是谁。
+ * 日志写失败绝不影响归因，所以整段包在 try 里。
+ */
+function writeLatencyLog(entry: Record<string, number>): void {
+  // 没有工作区（用户只开了单个文件）时回落到系统临时目录 ——
+  // 否则「打开单文件」这个最常见的用法会让日志静默写不出来。
+  const root = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath ?? os.tmpdir();
+  try {
+    const dir = path.join(root, '.tandem', 'logs');
+    fs.mkdirSync(dir, { recursive: true });
+    const line = JSON.stringify({ ts: new Date().toISOString(), ...entry });
+    fs.appendFileSync(path.join(dir, 'latency.log'), line + '\n', 'utf8');
+  } catch {
+    // 只读工作区、磁盘满、权限不足 —— 都不该让归因失败
+  }
 }
 
 // ---------------------------------------------------------------- 采集

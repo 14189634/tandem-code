@@ -120,6 +120,11 @@
         "command": "tandem.rewriteSelection",
         "key": "ctrl+alt+r",
         "when": "editorTextFocus && editorHasSelection && !editorReadonly"
+      },
+      {
+        "command": "tandem.attributeDiagnostics",
+        "key": "ctrl+alt+a",
+        "when": "editorTextFocus"
       }
     ],
     "configuration": {
