@@ -54,6 +54,14 @@ export interface ChatRequest {
   sessionId?: string;
   /** 额外请求头，用于个别 provider 的特殊要求 */
   extraHeaders?: Record<string, string>;
+  /**
+   * 额外请求体字段。
+   *
+   * 推理链长度这类参数各家中台叫法不统一（reasoning_effort / thinking_budget /
+   * enable_thinking …），写死一个名字等于赌它存在。所以这里只负责透传，
+   * 由调用方决定发什么 —— 猜错时服务端回 400，调用方能自己看见并换名字。
+   */
+  extraBody?: Record<string, unknown>;
 }
 
 export class ChatError extends Error {
@@ -97,6 +105,7 @@ export async function* streamChat(
   };
   if (req.maxTokens !== undefined) body['max_tokens'] = req.maxTokens;
   if (req.temperature !== undefined) body['temperature'] = req.temperature;
+  if (req.extraBody) Object.assign(body, req.extraBody);
 
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',

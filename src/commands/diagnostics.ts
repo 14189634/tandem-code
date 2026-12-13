@@ -110,6 +110,49 @@ export function registerDiagnostics(
       line('  调大 tandem.provider.timeoutMs 不能解决，要换模型或提高 max_tokens。');
     }
 
+    // — 推理参数探测 —
+    // 各家对「让我想久一点」的参数叫法不统一，写死一个名字等于赌它存在。
+    // 这里各发一个最小请求，把「认不认这个名字」和「有没有真的想更多」一次探明。
+    line('');
+    line('— 推理参数探测 —');
+    line('  400 = 端点不认这个名字；推理字数明显变大 = 参数真的生效了。');
+
+    const probes: Array<{ label: string; body: Record<string, unknown> }> = [
+      { label: 'reasoning_effort=high', body: { reasoning_effort: 'high' } },
+      { label: 'thinking_budget=2048', body: { thinking_budget: 2048 } },
+      { label: 'enable_thinking=true', body: { enable_thinking: true } },
+    ];
+
+    for (const probe of probes) {
+      const t = newTiming();
+      let failure: string | undefined;
+      try {
+        const s = streamChat(
+          {
+            baseUrl: resolved.config.baseUrl,
+            apiKey: resolved.config.apiKey,
+            sessionId: resolved.config.sessionId,
+            model: resolved.config.fastModel,
+            messages: [{ role: 'user', content: '回复两个字：就绪' }],
+            maxTokens: 256,
+            temperature: 0,
+            timeoutMs: resolved.config.timeoutMs,
+            extraBody: probe.body,
+          },
+          t,
+        );
+        for await (const _d of s) {
+          void _d;
+        }
+      } catch (err) {
+        failure = err instanceof Error ? err.message : String(err);
+      }
+      const verdict = failure
+        ? `失败  ${failure.slice(0, 60)}`
+        : `HTTP ${String(t.httpStatus ?? '—')}  推理 ${t.reasoningChars} 字  总 ${fmtMs(t.totalMs)}`;
+      line(`  ${probe.label.padEnd(24)} ${verdict}`);
+    }
+
     const headline = Math.round(timing.firstContentMs ?? timing.totalMs);
     status.text = `$(eye) Tandem · ${headline}ms`;
     status.tooltip = [

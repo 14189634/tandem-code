@@ -185,7 +185,7 @@ export function suggestOptionsPrompt(args: SuggestArgs): PromptSpec {
       args.code,
       '```',
     ].join('\n'),
-    maxTokens: 2400,
+    maxTokens: 3200,
   };
 }
 

@@ -159,6 +159,7 @@ export async function suggestOptions(
 
   let raw = '';
   let elapsed = 0;
+  let lastReasoningChars = 0;
   try {
     const reply = await vscode.window.withProgress(
       { location: vscode.ProgressLocation.Notification, title: 'Tandem: 正在想方案…', cancellable: false },
@@ -167,18 +168,29 @@ export async function suggestOptions(
           baseUrl: resolved.config.baseUrl,
           apiKey: resolved.config.apiKey,
           sessionId: resolved.config.sessionId,
-          model: resolved.config.strongModel,
+          // 方案建议用快模型：它要的是「给你几个方向」，不是「替你定稿」。
+          // 深度靠 thinking_budget 补，而不是靠换强模型 —— v4-pro 在跨境链路上要 2 分钟，
+          // 而「方向对不对」这件事，想得久比拼词句更划算。
+          model: resolved.config.fastModel,
           messages: [
             { role: 'system', content: spec.system },
             { role: 'user', content: spec.user },
           ],
-          maxTokens: spec.maxTokens,
+          // 推理和正文共用 max_tokens；不把推理预算加上去，正文会被推理挤掉截断
+          maxTokens: spec.maxTokens + resolved.config.thinkingBudget,
           temperature: 0.3,
           timeoutMs: Math.max(resolved.config.timeoutMs, MIN_TIMEOUT_MS),
+          // 只发 thinking_budget：实测这个端点不认 reasoning_effort，
+          // 后者虽然回 200，却会把推理压成 0 字（等于悄悄关掉推理）。
+          extraBody:
+            resolved.config.thinkingBudget > 0
+              ? { thinking_budget: resolved.config.thinkingBudget }
+              : undefined,
         }),
     );
     raw = reply.text;
     elapsed = Math.round(reply.timing.firstContentMs ?? reply.timing.totalMs);
+    lastReasoningChars = reply.timing.reasoningChars;
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
     output.appendLine(`[suggest] 请求失败：${msg}`);
@@ -206,6 +218,11 @@ export async function suggestOptions(
 
   output.appendLine(
     `[suggest] ${parsed.options.length} 个方案${parsed.ignored > 0 ? `（丢弃 ${parsed.ignored} 个结构不完整的）` : ''}：${describeOptions(parsed.options)}`,
+  );
+  // 推理链有没有真的变长，只能靠这几个数字看出来 —— 不然「延长推理」就只是句口号
+  output.appendLine(
+    `[suggest] 模型 ${resolved.config.fastModel} · 推理预算 ${resolved.config.thinkingBudget} · ` +
+      `实际推理 ${lastReasoningChars} 字 · 首正文 ${elapsed} ms`,
   );
 
   state = {

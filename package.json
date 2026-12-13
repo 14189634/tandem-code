@@ -155,6 +155,13 @@
           "default": 0.2,
           "description": "采样温度。写代码类任务建议 0.1–0.3。"
         },
+        "tandem.provider.thinkingBudget": {
+          "type": "number",
+          "default": 2048,
+          "minimum": 0,
+          "maximum": 16000,
+          "description": "推理链预算（token）。用它换取更深的思考，而不是靠换更慢的模型。0 = 不发这个参数，用服务端默认。注意：这个端点认 thinking_budget，不认 reasoning_effort —— 后者会回 200 却把推理压成 0 字。"
+        },
         "tandem.diagnostics.enabled": {
           "type": "boolean",
           "default": true,

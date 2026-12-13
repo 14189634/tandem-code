@@ -10,6 +10,14 @@ export interface SettingsSnapshot {
   strongModel: string;
   timeoutMs: number;
   temperature: number;
+  /**
+   * 推理预算（tokens）。0 = 不发这个参数，用服务端默认。
+   *
+   * 实测（`Tandem: 诊断（环境与延迟）` 的探测块）：这个端点认 `thinking_budget`，
+   * 但**不认** `reasoning_effort` —— 后者会 HTTP 200 却把推理压成 0 字，
+   * 等于悄悄关掉了推理。所以只发 thinking_budget。
+   */
+  thinkingBudget: number;
 }
 
 export interface ProviderConfig extends SettingsSnapshot {
@@ -30,6 +38,7 @@ export function readSettings(): SettingsSnapshot {
     strongModel: (cfg.get<string>('strongModel') ?? 'deepseek-v4-pro').trim(),
     timeoutMs: Math.max(1000, cfg.get<number>('timeoutMs') ?? 30000),
     temperature: clamp(cfg.get<number>('temperature') ?? 0.2, 0, 2),
+    thinkingBudget: Math.max(0, cfg.get<number>('thinkingBudget') ?? 2048),
   };
 }
 
