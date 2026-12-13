@@ -12,6 +12,7 @@
 import * as vscode from 'vscode';
 import { setPendingChange, takePendingChange, type PendingChange } from '../suggest/suggest';
 import { applyPending } from '../write/generate';
+import { analyzeDiagnostics } from '../verify/analyzer';
 
 interface Result {
   name: string;
@@ -138,6 +139,53 @@ export async function selfTest(output: vscode.OutputChannel): Promise<void> {
   await sleep(200);
   record('⑥ 无 pending 时给出提示', doc.getText() === before);
   await resetIfDirty();
+
+  // sandbox 是独立 tsconfig，不在根项目的 include 里 —— TS 服务只分析「打开过」的文件。
+  // 不先把它们打开，getDiagnostics 只能看到 user-model.ts 自己那一条。
+  output.appendLine('正在打开 sandbox 下的 .ts 文件，让 TS 服务分析…');
+  try {
+    const sandboxDir = vscode.Uri.joinPath(folder.uri, 'sandbox');
+    const entries = await vscode.workspace.fs.readDirectory(sandboxDir);
+    for (const [name, kind] of entries) {
+      if (kind === vscode.FileType.File && name.endsWith('.ts')) {
+        const d = await vscode.workspace.openTextDocument(vscode.Uri.joinPath(sandboxDir, name));
+        await vscode.window.showTextDocument(d, { preview: true, preserveFocus: true });
+      }
+    }
+    await sleep(3000);
+    await vscode.window.showTextDocument(doc, { preview: false });
+    await sleep(500);
+  } catch {
+    output.appendLine('  （打开 sandbox 文件失败，诊断数可能不全）');
+  }
+
+  // ── ⑦ P3 前提：归因能不能把一堆报错聚成少数根因（只读，不改任何代码）
+  output.appendLine('');
+  output.appendLine('──── 以下为 P3 归因分析（只读）────');
+  try {
+    const analysis = await analyzeDiagnostics({ scope: 'workspace' }, output);
+    const diagTotal = analysis.causes.reduce((n, c) => n + c.diagnostics.length, 0);
+    record('⑦ P3：读到诊断', diagTotal > 0, `${diagTotal} 条`);
+    record(
+      '⑦ P3：聚合生效（根因数 < 诊断数）',
+      analysis.causes.length > 0 && analysis.causes.length < diagTotal,
+      `${analysis.causes.length} 个根因 / ${diagTotal} 条报错`,
+    );
+    const fixable = analysis.causes.filter(
+      (c) => c.attribution === 'definition' && c.symbol && c.defLine !== undefined,
+    );
+    record('⑦ P3：有能自动定位到定义处的根因', fixable.length > 0, `${fixable.length} 个可修`);
+    if (fixable[0]) {
+      const top = fixable[0];
+      output.appendLine(
+        `  首选根因：${top.symbol?.container ? `${top.symbol.container}.` : ''}${top.symbol?.name ?? '?'}` +
+          ` · ${top.diagnostics.length} 条报错 · ${top.files.length} 个文件` +
+          ` · 定义在 ${top.symbol?.file}:${(top.defLine ?? 0) + 1}`,
+      );
+    }
+  } catch (err) {
+    record('⑦ P3：归因跑通', false, err instanceof Error ? err.message : String(err));
+  }
 
   // ── 收尾：确保 buffer 干净
   if (doc.isDirty) {
