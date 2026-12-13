@@ -368,8 +368,8 @@ Tandem 预览 · 改写：给 findUser 加上参数校验
 |---|---|---|
 | `tandem.provider.baseUrl` | `https://opencode.ai/zen/go/v1` | API 前缀，代码会自己补 `/chat/completions` |
 | `tandem.provider.fastModel` | `deepseek-v4.1-flash` | 高频短任务用（补全、解释） |
-| `tandem.provider.strongModel` | `deepseek-v4-pro` | 质量优先任务用（方案、生成） |
-| `tandem.provider.timeoutMs` | `30000` | 单次超时。**实际代码里有 180 秒下限保护**，不用改 |
+| `tandem.provider.strongModel` | `deepseek-v4.1-flash` | 目前不生效。所有生成（@tandem、改写、批量修复、方案）都走 fastModel + 推理预算 |
+| `tandem.provider.timeoutMs` | `30000` | 单次超时。**代码里有 180 秒下限保护：填小了不生效，要放宽就填更大** |
 | `tandem.provider.temperature` | `0.2` | 写代码建议 0.1–0.3 |
 | `tandem.provider.thinkingBudget` | `2048` | **推理链预算**。见下 |
 
@@ -449,11 +449,23 @@ VS Code 的 TypeScript 服务只分析**被打开过**的文件。你在一个�
 
 所以补全做成了**手动触发**：`Ctrl+Alt+R` 看 diff，而不是边打字边弹。
 
-### ⑦ 大文件可能超时
+### ⑦ 生成可能超时
 
-单次请求有 180 秒上限。如果一个函数超过几百行，可能还没生成完就超时。
+生成类命令（`@tandem`、选区改写、批量修复）有 180 秒上限。撞上通常是三个原因叠加：
 
-**怎么办**：缩小选中范围。
+1. **用了慢模型** —— `deepseek-v4-pro` 在跨境链路上首正文就要 20 秒以上，网络抖动时能到 3 分钟
+2. **推理预算没约束** —— 不设 `thinkingBudget`，模型会自己想到 3000 字以上
+3. **上下文太大** —— 一个函数几百行，光读就要很久
+
+从 v0.0.2 起，生成统一走 `fastModel` + `thinkingBudget`。实测同一个任务，首正文从 21.8 秒降到 3.2 秒。
+
+如果还是超时：
+
+- 缩小选中范围，或把大函数拆小
+- 把 `tandem.provider.fastModel` 换成更快的模型
+- 调大 `tandem.provider.timeoutMs`（只能往上调，填小了不生效）
+
+生成过程中**可以点通知栏上的取消按钮**，文件不会被改动。
 
 ---
 
@@ -465,11 +477,17 @@ VS Code 的 TypeScript 服务只分析**被打开过**的文件。你在一个�
 2. 没有日志 → 命令没被触发。检查是不是没选中文本（见限制 ②）
 3. 有日志但报错 → 往下看
 
-### `Tandem: 请求失败：The operation was aborted due to timeout`
+### `Tandem 生成失败：请求超时（上限 180 秒）`
 
-- 模型太慢或网络太差
-- 检查 `tandem.provider.timeoutMs`（但代码有 180 秒下限）
-- 跑 `Tandem: 诊断（环境与延迟）` 看单次请求的真实耗时
+生成类命令的超时上限是 180 秒，`tandem.provider.timeoutMs` 只能往上调、不能往下调。
+
+1. 先确认 `tandem.provider.fastModel` 是 `deepseek-v4.1-flash`，不是 pro 系模型
+2. 跑 `Tandem: 诊断（环境与延迟）` 看单次请求的真实耗时
+3. 缩小选中范围，或把大函数拆成几个小的分别改
+
+### `Tandem 生成失败：The operation was aborted due to timeout`
+
+这是 v0.0.1 的旧报错文案（原生英文异常没翻译）。v0.0.2 起已改成上面那条中文提示 —— 如果你还看到这句，说明装的是旧版本，重新装一次 vsix。
 
 ### `HTTP 401` / `403`
 

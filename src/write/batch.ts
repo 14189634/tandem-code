@@ -18,7 +18,7 @@
 
 import * as vscode from 'vscode';
 import { resolveProvider } from '../config';
-import { chat } from '../llm/client';
+import { chat, describeFailure } from '../llm/client';
 import { rewriteSelectionPrompt } from '../understand/prompts';
 import { buildSnapshot, diffSnapshots, type RawDiagnostic, type Severity } from '../verify/diagnostics';
 import { analyzeDiagnostics, findInnermost } from '../verify/analyzer';
@@ -140,28 +140,46 @@ export async function batchFix(
     endLine: endLine + 1,
   });
 
+  const budget = resolved.config.thinkingBudget;
+  const timeoutMs = Math.max(resolved.config.timeoutMs, MIN_TIMEOUT_MS);
+
   let newCode: string;
   try {
     const reply = await vscode.window.withProgress(
-      { location: vscode.ProgressLocation.Notification, title: 'Tandem: 正在生成修复…', cancellable: false },
-      () =>
-        chat({
-          baseUrl: resolved.config.baseUrl,
-          apiKey: resolved.config.apiKey,
-          sessionId: resolved.config.sessionId,
-          model: resolved.config.strongModel,
-          messages: [
-            { role: 'system', content: spec.system },
-            { role: 'user', content: spec.user },
-          ],
-          maxTokens: spec.maxTokens,
-          temperature: 0.2,
-          timeoutMs: Math.max(resolved.config.timeoutMs, MIN_TIMEOUT_MS),
-        }),
+      {
+        location: vscode.ProgressLocation.Notification,
+        title: 'Tandem: 正在生成修复…',
+        cancellable: true,
+      },
+      async (_progress, token) => {
+        const bridge = new AbortController();
+        const sub = token.onCancellationRequested(() => bridge.abort());
+        try {
+          return await chat({
+            baseUrl: resolved.config.baseUrl,
+            apiKey: resolved.config.apiKey,
+            sessionId: resolved.config.sessionId,
+            // 与 @tandem / 选区改写保持一致：快模型 + 推理预算，不用 v4-pro。
+            // v4-pro 在跨境链路上单次 2 分钟起，180 秒超时是常态。
+            model: resolved.config.fastModel,
+            messages: [
+              { role: 'system', content: spec.system },
+              { role: 'user', content: spec.user },
+            ],
+            maxTokens: spec.maxTokens + budget,
+            temperature: 0.2,
+            timeoutMs,
+            extraBody: budget > 0 ? { thinking_budget: budget } : undefined,
+            signal: bridge.signal,
+          });
+        } finally {
+          sub.dispose();
+        }
+      },
     );
     newCode = stripCodeFence(reply.text);
   } catch (err) {
-    const msg = err instanceof Error ? err.message : String(err);
+    const msg = describeFailure(err, timeoutMs);
     output.appendLine(`生成失败：${msg}`);
     void vscode.window.showErrorMessage(`Tandem 生成失败：${msg}`);
     return;

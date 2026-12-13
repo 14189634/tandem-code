@@ -16,7 +16,7 @@
 
 import * as vscode from 'vscode';
 import { resolveProvider } from '../config';
-import { chat } from '../llm/client';
+import { chat, describeFailure } from '../llm/client';
 import { setPendingChange, takePendingChange, type PendingChange } from '../suggest/suggest';
 import { previewUri, setPreviewContent } from '../suggest/preview';
 import { ExplainPanel } from '../ui/panel';
@@ -347,23 +347,45 @@ async function generate(
     return undefined;
   }
 
+  const budget = resolved.config.thinkingBudget;
+  const timeoutMs = Math.max(resolved.config.timeoutMs, MIN_TIMEOUT_MS);
+
   try {
     const reply = await vscode.window.withProgress(
-      { location: vscode.ProgressLocation.Notification, title: `Tandem: ${progressTitle}`, cancellable: false },
-      () =>
-        chat({
-          baseUrl: resolved.config.baseUrl,
-          apiKey: resolved.config.apiKey,
-          sessionId: resolved.config.sessionId,
-          model: resolved.config.strongModel,
-          messages: [
-            { role: 'system', content: spec.system },
-            { role: 'user', content: spec.user },
-          ],
-          maxTokens: spec.maxTokens,
-          temperature: 0.2,
-          timeoutMs: Math.max(resolved.config.timeoutMs, MIN_TIMEOUT_MS),
-        }),
+      {
+        location: vscode.ProgressLocation.Notification,
+        title: `Tandem: ${progressTitle}`,
+        cancellable: true,
+      },
+      async (_progress, token) => {
+        // 把 VS Code 的取消按钮接进 fetch 的中止信号，用户能随时叫停
+        const bridge = new AbortController();
+        const sub = token.onCancellationRequested(() => bridge.abort());
+        try {
+          return await chat({
+            baseUrl: resolved.config.baseUrl,
+            apiKey: resolved.config.apiKey,
+            sessionId: resolved.config.sessionId,
+            // 写代码用**快模型 + 推理预算**，不换强模型。
+            // 原因（实测）：v4-pro 在跨境链路上单次 2 分钟起，180 秒超时是常态而不是意外；
+            // 而 flash + thinking_budget=2048 出 3 个完整方案只用 28 秒、推理链 8500 字。
+            // 深度来自推理预算，不来自模型档位。
+            model: resolved.config.fastModel,
+            messages: [
+              { role: 'system', content: spec.system },
+              { role: 'user', content: spec.user },
+            ],
+            // 推理和正文共用 max_tokens：不把预算加进去，正文会被推理挤掉截断
+            maxTokens: spec.maxTokens + budget,
+            temperature: 0.2,
+            timeoutMs,
+            extraBody: budget > 0 ? { thinking_budget: budget } : undefined,
+            signal: bridge.signal,
+          });
+        } finally {
+          sub.dispose();
+        }
+      },
     );
 
     const code = stripCodeFence(reply.text);
@@ -372,11 +394,11 @@ async function generate(
       return undefined;
     }
     output.appendLine(
-      `[write] ${progressTitle} → ${code.split('\n').length} 行 · ${Math.round(reply.timing.firstContentMs ?? reply.timing.totalMs)} ms`,
+      `[write] ${progressTitle} → ${code.split('\n').length} 行 · 首字 ${Math.round(reply.timing.firstContentMs ?? reply.timing.totalMs)} ms · 总 ${Math.round(reply.timing.totalMs)} ms · 推理 ${reply.timing.reasoningChars} 字`,
     );
     return code;
   } catch (err) {
-    const msg = err instanceof Error ? err.message : String(err);
+    const msg = describeFailure(err, timeoutMs);
     output.appendLine(`[write] 生成失败：${msg}`);
     void vscode.window.showErrorMessage(`Tandem 生成失败：${msg}`);
     return undefined;

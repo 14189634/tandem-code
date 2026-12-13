@@ -345,7 +345,7 @@ AI が直接ファイルに書き込む唯一の機能なので、有効化す�
 |---|---|---|
 | `tandem.provider.baseUrl` | `https://opencode.ai/zen/go/v1` | API プレフィックス。`/chat/completions` は自動付加 |
 | `tandem.provider.fastModel` | `deepseek-v4.1-flash` | 頻度の高い短いタスク用 |
-| `tandem.provider.strongModel` | `deepseek-v4-pro` | 品質優先のタスク用 |
+| `tandem.provider.strongModel` | `deepseek-v4.1-flash` | 現在は未使用。生成はすべて fastModel + 推論予算で実行 |
 | `tandem.provider.timeoutMs` | `30000` | 1 リクエストのタイムアウト。**コードが 180 秒の下限を強制** |
 | `tandem.provider.temperature` | `0.2` | コードには 0.1〜0.3 を推奨 |
 | `tandem.provider.thinkingBudget` | `2048` | **推論バジェット**。下記参照 |

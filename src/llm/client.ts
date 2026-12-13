@@ -218,11 +218,33 @@ export async function chat(
 }
 
 function describe(err: unknown): string {
-  if (err instanceof Error) {
-    if (err.name === 'TimeoutError') return '请求超时';
-    if (err.name === 'AbortError') return '已取消';
-    const cause = (err as { cause?: unknown }).cause;
-    return cause instanceof Error ? `${err.message}（${cause.message}）` : err.message;
-  }
-  return String(err);
+  const name = (err as { name?: unknown } | null)?.name;
+  const message = err instanceof Error ? err.message : String(err);
+  // DOMException 不是 Error 的子类，靠 instanceof 判断 name 会漏
+  if (name === 'TimeoutError') return '请求超时';
+  if (name === 'AbortError') return '已取消';
+  const cause = (err as { cause?: unknown }).cause;
+  return cause instanceof Error ? `${message}（${cause.message}）` : message;
 }
+
+/**
+ * 把底层异常翻成**能照着做**的中文，供各命令的 catch 统一调用。
+ *
+ * 原生 `AbortSignal.timeout` 抛 DOMException（name=TimeoutError），消息是英文的
+ * "The operation was aborted due to timeout" —— 用户看到这句既不知道等了多久，
+ * 也不知道下一步该改哪个设置。
+ */
+export function describeFailure(err: unknown, timeoutMs: number): string {
+  const name = (err as { name?: unknown } | null)?.name;
+  const raw = err instanceof Error ? err.message : String(err);
+
+  if (name === 'AbortError') return '已取消，文件没有改动';
+  if (name === 'TimeoutError' || /aborted due to timeout|请求超时/i.test(raw)) {
+    return (
+      `请求超时（上限 ${Math.round(timeoutMs / 1000)} 秒）。模型没在时限内交稿 —— ` +
+      '调大设置 tandem.provider.timeoutMs，或把 tandem.provider.fastModel 换成更快的模型再试'
+    );
+  }
+  return raw;
+}
+

@@ -4,7 +4,9 @@
  * 流程：选中一段 → 说想改什么 → 拿到 2–3 个策略不同的方案 → 选一个 → 看 diff 预览。
  * **M4 到预览为止，不落盘**。真正应用是 M5 的事，而且必须由用户点确认。
  *
- * 这里用 strongModel：方案质量比速度重要，这个操作本来也不是高频。
+ * 这里用 fastModel + thinking_budget，而不是 strongModel：深度来自推理预算，
+ * 不来自模型档位。实测 flash 出 3 个方案 28 秒、推理链 8500 字，
+ * 而 v4-pro 在跨境链路上单次要 2 分钟起。
  */
 
 import * as vscode from 'vscode';
@@ -243,7 +245,7 @@ export async function suggestOptions(
   ExplainPanel.show({
     title: `方案建议 · ${rel}:${startLine + 1}–${endLine + 1}`,
     markdown: '',
-    meta: `${resolved.config.strongModel} · ${elapsed} ms · ${parsed.options.length} 个方案`,
+    meta: `${resolved.config.fastModel} · 推理预算 ${resolved.config.thinkingBudget} · ${elapsed} ms · ${parsed.options.length} 个方案`,
     options: parsed.options.map((o) => ({ ...o })),
   });
 }

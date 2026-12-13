@@ -345,7 +345,7 @@ Dies ist die einzige Funktion, bei der die KI direkt in deine Dateien schreibt, 
 |---|---|---|
 | `tandem.provider.baseUrl` | `https://opencode.ai/zen/go/v1` | API-Präfix; `/chat/completions` wird angehängt |
 | `tandem.provider.fastModel` | `deepseek-v4.1-flash` | Häufige kurze Aufgaben |
-| `tandem.provider.strongModel` | `deepseek-v4-pro` | Aufgaben, bei denen Qualität zählt |
+| `tandem.provider.strongModel` | `deepseek-v4.1-flash` | Derzeit ungenutzt. Die gesamte Generierung läuft über fastModel + Denkbudget |
 | `tandem.provider.timeoutMs` | `30000` | Timeout pro Anfrage. **Der Code erzwingt 180 s Untergrenze** |
 | `tandem.provider.temperature` | `0.2` | Für Code 0,1–0,3 empfohlen |
 | `tandem.provider.thinkingBudget` | `2048` | **Denkbudget**. Siehe unten |

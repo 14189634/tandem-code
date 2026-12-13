@@ -2,6 +2,7 @@
 src/**
 test/**
 sandbox/**
+py/**
 .tandem/**
 node_modules/**
 scripts/**
@@ -13,6 +14,11 @@ scripts/**
 设计文档.txt
 esbuild.mjs
 tsconfig.json
-tandem-code.vsix
+*.vsix
 .gitignore
 docs/
+README.en.md
+README.ru.md
+README.fr.md
+README.de.md
+README.ja.md

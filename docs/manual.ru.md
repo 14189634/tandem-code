@@ -345,7 +345,7 @@ Tandem 预览 · 改写：给 findUser 加上参数校验
 |---|---|---|
 | `tandem.provider.baseUrl` | `https://opencode.ai/zen/go/v1` | Префикс API; `/chat/completions` добавляется автоматически |
 | `tandem.provider.fastModel` | `deepseek-v4.1-flash` | Частые короткие задачи |
-| `tandem.provider.strongModel` | `deepseek-v4-pro` | Задачи, где важнее качество |
+| `tandem.provider.strongModel` | `deepseek-v4.1-flash` | Сейчас не используется. Вся генерация идёт через fastModel + бюджет рассуждений |
 | `tandem.provider.timeoutMs` | `30000` | Таймаут запроса. **Код принудительно поднимает до 180 с** |
 | `tandem.provider.temperature` | `0.2` | Для кода рекомендуется 0,1–0,3 |
 | `tandem.provider.thinkingBudget` | `2048` | **Бюджет рассуждения**. См. ниже |

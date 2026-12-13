@@ -345,7 +345,7 @@ This is the only feature where the AI writes to your files directly, so it doesn
 |---|---|---|
 | `tandem.provider.baseUrl` | `https://opencode.ai/zen/go/v1` | API prefix; `/chat/completions` is appended |
 | `tandem.provider.fastModel` | `deepseek-v4.1-flash` | High-frequency short tasks |
-| `tandem.provider.strongModel` | `deepseek-v4-pro` | Quality-first tasks |
+| `tandem.provider.strongModel` | `deepseek-v4.1-flash` | Currently unused. Every generation path runs on fastModel + thinking budget |
 | `tandem.provider.timeoutMs` | `30000` | Per-request timeout. **Code enforces a 180 s floor** |
 | `tandem.provider.temperature` | `0.2` | 0.1–0.3 recommended for code |
 | `tandem.provider.thinkingBudget` | `2048` | **Reasoning budget**. See below |

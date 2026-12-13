@@ -2,7 +2,7 @@
   "name": "tandem-code",
   "displayName": "共驾 Tandem Code",
   "description": "看得懂 · 不会错 · 想得通 —— 报错治理与代码理解助手",
-  "version": "0.0.1",
+  "version": "0.0.2",
   "publisher": "spxzy-si",
   "license": "MIT",
   "engines": {
@@ -157,17 +157,17 @@
         "tandem.provider.fastModel": {
           "type": "string",
           "default": "deepseek-v4.1-flash",
-          "description": "快档模型：补全、解释报错等高频短任务使用。"
+          "description": "主用模型：@tandem 生成、选区改写、批量修复、方案建议、解释报错全部走它。深度由 thinkingBudget 补，不靠换更慢的模型。"
         },
         "tandem.provider.strongModel": {
           "type": "string",
-          "default": "deepseek-v4-pro",
-          "description": "强档模型：方案建议、代码生成等质量优先任务使用。"
+          "default": "deepseek-v4.1-flash",
+          "description": "强档模型。目前暂不生效：所有生成路径（@tandem、选区改写、批量修复、方案建议）都走 fastModel + thinkingBudget 换深度。保留给将来的长链推理场景。注意 v4-pro 在跨境链路上单次 2 分钟起，会撞 180 秒超时。"
         },
         "tandem.provider.timeoutMs": {
           "type": "number",
           "default": 30000,
-          "description": "单次请求超时（毫秒）。推理模型偏慢，不要低于 10 秒。"
+          "description": "单次请求超时（毫秒）。生成类命令（@tandem、选区改写、批量修复）有 180 秒下限保护，填更小的值不会生效；要放宽就填更大。"
         },
         "tandem.provider.temperature": {
           "type": "number",

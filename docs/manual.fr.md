@@ -345,7 +345,7 @@ C'est la seule fonction où l'IA écrit directement dans vos fichiers ; elle n'a
 |---|---|---|
 | `tandem.provider.baseUrl` | `https://opencode.ai/zen/go/v1` | Préfixe API ; `/chat/completions` est ajouté |
 | `tandem.provider.fastModel` | `deepseek-v4.1-flash` | Tâches courtes fréquentes |
-| `tandem.provider.strongModel` | `deepseek-v4-pro` | Tâches privilégiant la qualité |
+| `tandem.provider.strongModel` | `deepseek-v4.1-flash` | Inutilisé actuellement. Toute la génération passe par fastModel + budget de raisonnement |
 | `tandem.provider.timeoutMs` | `30000` | Délai par requête. **Le code impose un plancher de 180 s** |
 | `tandem.provider.temperature` | `0.2` | 0,1–0,3 recommandé pour du code |
 | `tandem.provider.thinkingBudget` | `2048` | **Budget de raisonnement**. Voir ci-dessous |

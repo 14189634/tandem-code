@@ -35,7 +35,12 @@ export function readSettings(): SettingsSnapshot {
   return {
     baseUrl: (cfg.get<string>('baseUrl') ?? 'https://opencode.ai/zen/go/v1').trim().replace(/\/+$/, ''),
     fastModel: (cfg.get<string>('fastModel') ?? 'deepseek-v4.1-flash').trim(),
-    strongModel: (cfg.get<string>('strongModel') ?? 'deepseek-v4-pro').trim(),
+    // 注意：v4-pro 在跨境链路上单次 2 分钟起，会撞上 180 秒超时 —— 这是 2026-12 实测的
+    // 真实故障，不是理论风险。所以默认值跟快模型一致。
+    // 现在所有生成路径（@tandem / 选区改写 / 批量修复 / 方案建议）都是
+    // 「fastModel + thinking_budget」拿深度，深度来自推理预算而不是模型档位；
+    // 这一项保留给将来真正需要长链推理的场景。
+    strongModel: (cfg.get<string>('strongModel') ?? 'deepseek-v4.1-flash').trim(),
     timeoutMs: Math.max(1000, cfg.get<number>('timeoutMs') ?? 30000),
     temperature: clamp(cfg.get<number>('temperature') ?? 0.2, 0, 2),
     thinkingBudget: Math.max(0, cfg.get<number>('thinkingBudget') ?? 2048),
