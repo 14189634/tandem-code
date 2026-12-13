@@ -211,21 +211,34 @@ export async function applyPending(output: vscode.OutputChannel): Promise<void> 
     return;
   }
 
-  // 定位文件：优先绝对路径。多根工作区里相对路径会拼到第一个文件夹上去。
-  const target = pending.filePath
-    ? vscode.Uri.file(pending.filePath)
-    : vscode.Uri.joinPath(
-        vscode.workspace.workspaceFolders?.[0]?.uri ?? vscode.Uri.file('.'),
-        pending.file,
-      );
+  // 定位文档：**优先用编辑器里已经打开的那个**。
+  // 未保存的新文件在磁盘上根本不存在，openTextDocument 会直接失败 ——
+  // 用户看到的就是「已生成」+「打开失败」，改动永远应用不上。
+  const norm = (p: string): string => p.replace(/\\/g, '/').toLowerCase();
+  const targetPath = pending.filePath;
+  const alreadyOpen = targetPath
+    ? vscode.workspace.textDocuments.find((d) => norm(d.uri.fsPath) === norm(targetPath))
+    : undefined;
 
   let doc: vscode.TextDocument;
-  try {
-    doc = await vscode.workspace.openTextDocument(target);
-  } catch (err) {
-    void vscode.window.showErrorMessage(`Tandem: 打不开 ${pending.file}`);
-    output.appendLine(`[write] 打开失败：${err instanceof Error ? err.message : String(err)}`);
-    return;
+  if (alreadyOpen) {
+    doc = alreadyOpen;
+  } else {
+    const target = targetPath
+      ? vscode.Uri.file(targetPath)
+      : vscode.Uri.joinPath(
+          vscode.workspace.workspaceFolders?.[0]?.uri ?? vscode.Uri.file('.'),
+          pending.file,
+        );
+    try {
+      doc = await vscode.workspace.openTextDocument(target);
+    } catch (err) {
+      output.appendLine(`[write] 打开失败：${err instanceof Error ? err.message : String(err)}`);
+      void vscode.window.showErrorMessage(
+        `Tandem: 打不开 ${pending.file}（可能已移动或删除）。改动还留着，把文件放回原位可以再试`,
+      );
+      return;
+    }
   }
 
   const currentLines = doc.getText().split(/\r?\n/);
@@ -424,8 +437,10 @@ async function generate(
       { role: 'system' as const, content: spec.system },
       { role: 'user' as const, content: spec.user },
     ],
-    // 推理和正文共用 max_tokens：不把预算加进去，正文会被推理挤掉截断
-    maxTokens: spec.maxTokens + budget,
+    // 推理预算不是硬上限：实测有任务推理到 8850 字，把 2000+2048 的额度吃光，
+    // 正文直接变成 0（finish=length，50 秒白等）。
+    // 所以按预算的两倍给推理留位置，但总量压在 8192 以内（多数端点单次输出上限）。
+    maxTokens: Math.min(spec.maxTokens + Math.max(budget * 2, 4096), 8192),
     temperature: 0.2,
     timeoutMs,
     extraBody: budget > 0 ? { thinking_budget: budget } : undefined,

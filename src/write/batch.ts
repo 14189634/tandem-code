@@ -166,7 +166,8 @@ export async function batchFix(
               { role: 'system', content: spec.system },
               { role: 'user', content: spec.user },
             ],
-            maxTokens: spec.maxTokens + budget,
+            // 与 @tandem 同一口径：推理能吃掉远超预算的额度，给足但要压在上限内
+            maxTokens: Math.min(spec.maxTokens + Math.max(budget * 2, 4096), 8192),
             temperature: 0.2,
             timeoutMs,
             extraBody: budget > 0 ? { thinking_budget: budget } : undefined,
