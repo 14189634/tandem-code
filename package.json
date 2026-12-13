@@ -98,6 +98,10 @@
       {
         "command": "tandem.revertSnapshot",
         "title": "Tandem: 从快照恢复"
+      },
+      {
+        "command": "tandem.selfTest",
+        "title": "Tandem: 自检写通道"
       }
     ],
     "keybindings": [
@@ -135,6 +139,11 @@
         "command": "tandem.implementMarker",
         "key": "ctrl+alt+j",
         "when": "editorTextFocus && !editorReadonly"
+      },
+      {
+        "command": "tandem.selfTest",
+        "key": "ctrl+alt+t",
+        "when": "editorTextFocus"
       }
     ],
     "configuration": {
