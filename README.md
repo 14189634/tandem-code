@@ -4,189 +4,79 @@
 
 帮你**看清错在哪、这段代码在干什么、这件事该怎么改**。代码你自己写。
 
+**它是副驾驶，不是自动驾驶**：不自动改文件、不替你决定、不在你没要求的时候出现。
+
+---
+
+## 快速开始
+
+1. **装**：`Ctrl+Shift+X` → 扩展面板右上 `...` → 从 VSIX 安装 → 选 `tandem-code.vsix`
+2. **配**：`Ctrl+Shift+P` → `Tandem: 设置 API Key`
+3. **验**：`Ctrl+Shift+P` → `Tandem: 诊断（环境与延迟）`，输出面板看到 `HTTP 200` 就通了
+4. **自检**：`Ctrl+Alt+T`，应该看到 `11/11 通过`
+
+**完整说明见 [使用手册.md](使用手册.md)** —— 安装细节、四个使用场景、已知限制、排错。
+
+---
+
+## 八个快捷键
+
+| 键 | 作用 | 前提 | 耗时 |
+|---|---|---|---|
+| `Ctrl+Alt+A` | 分析报错根因 | 光标在编辑器 | 0.1 秒 |
+| `Ctrl+Alt+K` | 给几个方案 | **选中代码** | ~28 秒 |
+| `Ctrl+Alt+R` | 改写选中代码 | **选中代码** | ~14 秒 |
+| `Ctrl+Alt+E` | 解释选中代码 | **选中代码** | ~5 秒 |
+| `Ctrl+Alt+M` | 结构地图 | 光标在编辑器 | ~10 秒 |
+| `Ctrl+Alt+J` | 生成 @tandem 实现 | 光标在编辑器 | ~15 秒 |
+| `Ctrl+Alt+Enter` | 应用待确认的改动 | 光标在编辑器 | 瞬间 |
+| `Ctrl+Alt+T` | 自检写通道 | 光标在编辑器 | ~15 秒 |
+
+---
+
+## 进度
+
+| 里程碑 | 状态 |
+|---|---|
+| M1 诊断快照 + 差分 | ✅ 完成 |
+| M2 报错归因 | ✅ 完成（热态 **0.1 秒**） |
+| M3 根因面板 | ✅ 完成 |
+| M4 方案建议 | ✅ 完成（**28 秒 / 3 个方案**） |
+| M5 改写通道 | ✅ 完成（自检 **11/11**） |
+| M6 批量修复 | ⚠️ 代码完成，默认关闭 |
+| M7 本地补全 | ⬜ 未开始（硬件不支持，见手册限制 ⑥） |
+
+测试断言：**333 条**（7 个套件 + 11 条写通道自检）。
+
+---
+
+## 设计原则
+
+- **前三层（诊断 / 理解 / 方案）不改一行代码** —— 随便用，零风险
+- **写通道只有一条**：预览 → 你确认 → 应用，`Ctrl+Z` 永远能退
+- **问与改严格分离**：给方案时不碰代码，改代码时不做方案
+- **不碰你手写的 `@tandem` 注释** —— 代码硬校验逐字比对，不是靠提示词
+- **应用后不自动存盘** —— 你的项目，你决定什么时候落盘
+
+---
+
+## 已知限制（摘要）
+
+完整列表见 [使用手册.md](使用手册.md) 第 6 节。
+
+1. **报错归因只看得见「打开过的文件」** —— TS 服务不分析未打开的文件
+2. `Ctrl+Alt+K` / `R` / `E` 要求**真的选中了文本**，光标放进去不算
+3. 生成完成的通知会超时消失 —— 所以「应用」有快捷键 `Ctrl+Alt+Enter`
+4. 应用后文件是**脏**的，需要你自己 `Ctrl+S`
+5. 命令面板有时只显示 18 条命令里的 13 条 —— 关键功能都有快捷键兜底
+6. 没有实时补全（本机可用显存 0.5 GB，跑不动本地 7B 模型）
+
+---
+
+## 技术说明
+
+- 零运行时依赖，产物单文件 `out/extension.js`（约 158 KB）
+- 纯函数与 VS Code API 分层，纯逻辑部分可用 `node --no-warnings` 直接测
+- 手写流式 LLM 客户端（Node `fetch` + 手动 SSE），不依赖任何 SDK
+
 设计文档见 [具体实施.md](具体实施.md)。
-
----
-
-## 当前进度：M0（脚手架）
-
-已完成：
-
-- 扩展骨架，`F5` 可启动
-- 状态栏常驻入口
-- `Tandem: 诊断（环境与延迟）` —— 打印环境、设置、凭据状态，并发一条真实请求测延迟
-- `Tandem: 设置 API Key` / `Tandem: 清除 API Key` —— 存 VS Code **SecretStorage**，不落文件、不进 git
-- 零运行时依赖的流式 LLM 客户端（`src/llm/client.ts`）
-
-尚未开始：M1 诊断差分、M2 归因与影响半径……
-
----
-
-## 跑起来
-
-```powershell
-npm install
-npm run check          # typecheck + build + 本地假服务器冒烟测试（25 项断言）
-```
-
-真实端点探针（量延迟，Key 只走环境变量，不落文件）：
-
-```powershell
-$env:TC_API_KEY = 'oc_sk_...'
-$env:TC_REPEAT  = '3'                                  # 可选，看抖动
-$env:TC_MODELS  = 'deepseek-v4.1-flash,deepseek-v4-pro'
-node --no-warnings test/probe-live.mts
-```
-
-然后在 VS Code 里打开本目录，按 `F5`（会先自动 build，再起一个扩展开发宿主窗口）。
-
-在**新开的那个窗口**里：
-
-1. `Ctrl+Shift+P` → `Tandem: 设置 API Key` → 粘贴 Key
-2. `Ctrl+Shift+P` → `Tandem: 诊断（环境与延迟）`
-
-输出面板会打印一份报告：
-
-```
-— 环境 —
-VS Code       1.148.0
-Node          22.x
-— 设置 —
-baseUrl       https://api.deepseek.com
-fastModel     deepseek-chat
-— 凭据 —
-API Key       ✓ 已配置（sk-a****b1c2）
-— 通道实测 —
-返回内容      "就绪"
-HTTP 状态     200
-首字节        210 ms
-首 token      236 ms
-总耗时        402 ms
-```
-
-状态栏会变成 `👁 Tandem · 236ms`。
-
----
-
-## M0 验收清单
-
-| # | 项目 | 怎么验 |
-|---|---|---|
-| 1 | `F5` 能起扩展，无报错 | 开发宿主窗口打开，状态栏出现 `Tandem` |
-| 2 | 未配 Key 时不崩 | 直接跑诊断 → 提示去配置，输出面板给出环境信息 |
-| 3 | Key 存进 SecretStorage | 配置后 `git status` 干净；仓库里搜不到 Key |
-| 4 | 一次真实请求成功 | 诊断输出 `返回内容 "就绪"` + `HTTP 200` |
-| 5 | 延迟数字可见 | 首字 / 首 token / 总耗时 / 分片数都打印出来 |
-| 6 | 状态栏跟随结果 | 变成 `Tandem · <首token>ms` |
-| 7 | 失败可读 | Key 改错 → 明确报 `HTTP 401`，不是堆栈 |
-
-第 5 项是 M0 真正的目的：**拿到你自己机器上、你这个网络下的真实首 token 延迟基线**。后面所有延迟判断（尤其补全）都以这个数为起点。
-
----
-
-## 为什么手写 LLM 客户端而不装 SDK
-
-这个项目只需要一种调用：**单次 chat completion + 流式 + 可取消**。不需要 tool calling、不需要多 provider 适配、不需要 agent 编排。
-
-所以 `src/llm/client.ts` 自己实现（约 180 行）：
-
-- 零运行时依赖 —— 用 Node 内置 `fetch` 和 `TextDecoder`
-- 延迟测量精确到首字节 / 首 token（SDK 通常不暴露这个）
-- 取消与超时完全可控（`AbortSignal.any`）
-- 不被上游 SDK 版本漂移牵动
-
-代价是 SSE 解析要自己写对（半截行、`[DONE]`、非 JSON 行都要兜住），已经在代码里逐条处理。
-
----
-
-## 目录
-
-```
-src/
-├─ extension.ts            激活、命令注册、状态栏
-├─ config.ts               SecretStorage 与设置读取
-├─ llm/client.ts           流式 chat completion（零依赖）
-└─ commands/diagnostics.ts Tandem: 诊断
-```
-
-后续计划（见 [具体实施.md](具体实施.md) §9）：`src/verify/`（诊断差分）、`src/attribute/`（归因与影响半径）、`src/understand/`（解释与结构地图）、`src/suggest/`（方案）、`src/write/`（注释生成与改写）。
-
----
-
-## 设置项
-
-| 设置 | 默认 | 说明 |
-|---|---|---|
-| `tandem.provider.baseUrl` | `https://opencode.ai/zen/go/v1` | OpenAI 兼容端点的 **API 前缀**（代码自己补 `/chat/completions`） |
-| `tandem.provider.fastModel` | `deepseek-v4.1-flash` | 快档：补全、解释报错等高频短任务 |
-| `tandem.provider.strongModel` | `deepseek-v4-pro` | 强档：方案建议、代码生成 |
-| `tandem.provider.timeoutMs` | `30000` | 单次请求超时。推理模型偏慢，别低于 10 秒 |
-| `tandem.provider.temperature` | `0.2` | 采样温度 |
-
----
-
-## Provider 的两个坑（实测踩过，已进代码）
-
-### 1. OpenCode Go 要求 `x-opencode-session`
-
-不带这个头会直接 400：
-
-```json
-{"type":"error","error":{"type":"MissingSessionID",
- "message":"Request is missing x-opencode-session and cannot be routed efficiently."}}
-```
-
-所以 `config.ts` 会生成一个安装级稳定 id（`tandem-<uuid>`，存 `globalState`），
-`client.ts` 在 `sessionId` 非空时自动带上。其它 provider 会忽略这个头，所以不冲突。
-
-### 2. `deepseek-v4.1-flash` / `deepseek-v4-pro` 是推理模型
-
-响应里正文在 `content`，思考过程在 `reasoning_content`。`max_tokens` 会被**推理吃光**——
-用 `max_tokens: 16` 测试时正文是空的，`completion_tokens_details.reasoning_tokens` 等于 16。
-
-处理方式：`client.ts` 把 `reasoning_content` 只计数、不产出（解释类功能不需要看思考过程），
-`Timing` 里单独记 `firstReasoningMs` / `reasoningChars`，和真正的 `firstContentMs` 分开。
-诊断命令会把两个数都打出来，正文字数为 0 时给出明确提示。
-
----
-
-## 实测延迟基线（2026-12-07 · 本机 · 家庭宽带 → opencode.ai）
-
-```
-deepseek-v4.1-flash   首正文  922 – 2785 ms   波动极大，无稳定冷热规律
-deepseek-v4-pro       首正文 3815 ms（推理 50 字）
-```
-
-**这个数字直接决定路线**：
-
-- M1–M6（报错治理 / 理解 / 方案 / 写）—— 等 1–3 秒完全可以接受 ✅
-- 实时补全（ghost text，目标 < 800 ms）—— **这条网络走不通** ❌
-
-抖动来自跨境链路，不是 TLS 握手（同一进程第二、三轮反而更慢），所以"预热连接"不解决问题。
-
-## 硬件实测（2026-12-08）→ 补全方案已改
-
-```
-显示适配器   AMD Radeon(TM) Graphics（核显）
-显存         0.5 GB
-内存         15.4 GB
-```
-
-0.5 GB 是核显从内存划走的一小块。7B Q4 要 6–8 GB，3B 要 ~2 GB，**都跑不动**。
-7B 纯 CPU 能跑但首 token 3–8 秒。
-
-**两条路都堵死，所以方案改了**：不做飘字，改成**手动触发**——
-`Ctrl+Alt+Space` 请求一次，等 2–3 秒拿一整段，走 M5 的 diff 预览让你确认。
-
-这个改法反而更合身：飘字猜错了你得先看清再删；手动触发 + diff 意味着
-**在它值钱之前不会弄脏你的文件**。
-
-一阶段 M0–M6 不碰补全，云端这条路留给它们，因为对延迟不敏感。
-
----
-
-## 纪律
-
-- **Key 永不落文件**：只进 SecretStorage（系统凭据库）。
-- **不联网做别的事**：除了调用 LLM，不产生任何外部请求。
-- **不碰远端 git**：共驾干活的项目只用本地 git；开发共驾本身才推 GitHub。
