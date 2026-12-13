@@ -195,8 +195,11 @@ export interface ImplementArgs {
   file: string;
   languageId: string;
   instruction: string;
-  /** 注释上方已有的代码，只作上下文，不许重复输出 */
-  before: string;
+  /**
+   * 已渲染好的上下文块（文件头部 + 当前符号声明 + 注释上方）。
+   * 只作上下文，不许重复输出。
+   */
+  context: string;
   /** 注释下方已存在的签名（若有），实现要按它来 */
   signature: string;
 }
@@ -224,16 +227,17 @@ export function implementMarkerPrompt(args: ImplementArgs): PromptSpec {
     user: [
       `文件 ${args.file}（${args.languageId}）`,
       '',
-      '## 注释上方的代码（只作上下文，不要重复输出）',
-      '```' + args.languageId,
-      args.before.length > 0 ? args.before : '（文件开头，前面没有代码）',
-      '```',
+      '## 相关上下文（只作上下文，不要重复输出）',
+      // context 自带围栏和行号标注，不要再包一层
+      args.context.length > 0 ? args.context : '（文件开头，前面没有代码）',
       '',
       '## 需要你实现的注释',
       `\`@tandem ${args.instruction || '（没写具体要求，按函数名和上下文实现）'}\``,
       signatureBlock,
     ].join('\n'),
-    maxTokens: 1500,
+    // 2000 而不是 1500：单函数实现常写到 1500 就撞顶被截断，
+    // 截断出来的是半截代码，比慢一点糟得多。
+    maxTokens: 2000,
   };
 }
 

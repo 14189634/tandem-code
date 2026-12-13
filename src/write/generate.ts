@@ -22,6 +22,7 @@ import { previewUri, setPreviewContent } from '../suggest/preview';
 import { ExplainPanel } from '../ui/panel';
 import { findInnermost } from '../verify/analyzer';
 import { implementMarkerPrompt, rewriteSelectionPrompt } from '../understand/prompts';
+import { buildContext } from './context';
 import {
   applyReplacement,
   commentsPreserved,
@@ -81,17 +82,27 @@ export async function generateFromMarker(
     endLine = marker.line;
   }
 
-  // ---- 上下文 ----
-  const beforeFrom = Math.max(0, marker.line - CONTEXT_LINES);
-  const before = doc.getText(
-    new vscode.Range(beforeFrom, 0, marker.line, doc.lineAt(marker.line).text.length),
+  // ---- 上下文：文件头部 + 当前符号声明 + 注释上方 ----
+  // 只取注释上方 25 行会让模型看不见类型定义 —— 长文件里质量掉一半的原因就在这。
+  const bundle = buildContext({
+    lines: doc.getText().split(/\r?\n/),
+    markerLine: marker.line,
+    symbolStart:
+      located && located.symbol.range.start.line < marker.line
+        ? located.symbol.range.start.line
+        : undefined,
+    nearLines: CONTEXT_LINES,
+  });
+  output.appendLine(
+    `[write] 上下文 ${bundle.lineCount} 行 · ` +
+      bundle.segments.map((s) => `${s.label}(${s.startLine + 1}–${s.endLine + 1})`).join(' / '),
   );
 
   const spec = implementMarkerPrompt({
     file: relPathOf(doc.uri) ?? doc.fileName,
     languageId: doc.languageId,
     instruction: marker.instruction,
-    before,
+    context: bundle.markdown,
     signature,
   });
 

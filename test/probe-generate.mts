@@ -21,6 +21,7 @@ import { randomUUID } from 'node:crypto';
 import { performance } from 'node:perf_hooks';
 import { newTiming, streamChat } from '../src/llm/client.ts';
 import { implementMarkerPrompt } from '../src/understand/prompts.ts';
+import { buildContext } from '../src/write/context.ts';
 
 const apiKey = process.env['TC_API_KEY']?.trim();
 const baseUrl = (process.env['TC_BASE_URL'] ?? 'https://opencode.ai/zen/go/v1').trim();
@@ -36,24 +37,51 @@ if (!apiKey) {
 
 const sessionId = `tandem-${randomUUID()}`;
 
-/** 真实场景：一个 TypeScript 文件里留了 @tandem 注释，下面已有签名 */
+/**
+ * 真实场景：一个 100 行的文件，import 和类型在最上面，`@tandem` 注释埋在第 90 行之后。
+ * 这正是旧版「只取上方 25 行」会瞎掉的情形 —— 模型看不到 User 长什么样。
+ */
+const fileLines: string[] = [
+  "import { readFile } from 'node:fs/promises';",
+  '',
+  'export interface User {',
+  '  id: number;',
+  '  name: string;',
+  '  email: string;',
+  '}',
+  '',
+  'export interface StoreOptions {',
+  '  useCache: boolean;',
+  '  timeoutMs: number;',
+  '}',
+  '',
+  'const cache = new Map<number, User>();',
+  'const STORE = new URL("./users.json", import.meta.url);',
+  '',
+  ...Array.from({ length: 70 }, (_, i) => `// 填充行 ${i + 1}`),
+  'export class UserStore {',
+  '  constructor(private readonly opts: StoreOptions) {}',
+  '',
+  '  // @tandem 按 id 查用户，缓存命中先返回，找不到返回 undefined',
+  '  async findUserById(id: number): Promise<User | undefined> {',
+];
+
+const markerLine = fileLines.findIndex((l) => l.includes('@tandem'));
+const symbolStart = fileLines.findIndex((l) => l.includes('export class UserStore'));
+const bundle = buildContext({ lines: fileLines, markerLine, symbolStart });
+
+console.log(`上下文     ${bundle.lineCount} 行 / ${bundle.segments.length} 段`);
+for (const s of bundle.segments) {
+  console.log(`           ${s.label}（第 ${s.startLine + 1}–${s.endLine + 1} 行）`);
+}
+console.log('');
+
 const spec = implementMarkerPrompt({
-  file: 'sandbox/user-model.ts',
+  file: 'sandbox/user-store.ts',
   languageId: 'typescript',
   instruction: '按 id 查用户，缓存命中先返回，找不到返回 undefined',
-  before: [
-    "import { readFile } from 'node:fs/promises';",
-    '',
-    'export interface User {',
-    '  id: number;',
-    '  name: string;',
-    '  email: string;',
-    '}',
-    '',
-    'const cache = new Map<number, User>();',
-    'const STORE = new URL("./users.json", import.meta.url);',
-  ].join('\n'),
-  signature: 'export async function findUserById(id: number): Promise<User | undefined> {',
+  context: bundle.markdown,
+  signature: 'async findUserById(id: number): Promise<User | undefined> {',
 });
 
 const TIMEOUT_MS = 180_000;

@@ -2,7 +2,7 @@
   "name": "tandem-code",
   "displayName": "共驾 Tandem Code",
   "description": "看得懂 · 不会错 · 想得通 —— 报错治理与代码理解助手",
-  "version": "0.0.3",
+  "version": "0.0.4",
   "publisher": "spxzy-si",
   "license": "MIT",
   "engines": {
@@ -245,7 +245,8 @@
     "smoke:m4": "node --no-warnings test/smoke-suggest.mts",
     "smoke:m5": "node --no-warnings test/smoke-write.mts",
     "smoke:m6": "node --no-warnings test/smoke-snapshot.mts",
-    "check": "npm run typecheck && npm run build && npm run smoke && npm run smoke:diag && npm run smoke:attr && npm run smoke:m3 && npm run smoke:m4 && npm run smoke:m5 && npm run smoke:m6",
+    "smoke:ctx": "node --no-warnings test/smoke-context.mts",
+    "check": "npm run typecheck && npm run build && npm run smoke && npm run smoke:diag && npm run smoke:attr && npm run smoke:m3 && npm run smoke:m4 && npm run smoke:m5 && npm run smoke:m6 && npm run smoke:ctx",
     "package": "vsce package"
   },
   "devDependencies": {
