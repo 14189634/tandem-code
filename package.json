@@ -125,6 +125,16 @@
         "command": "tandem.attributeDiagnostics",
         "key": "ctrl+alt+a",
         "when": "editorTextFocus"
+      },
+      {
+        "command": "tandem.applyPending",
+        "key": "ctrl+alt+enter",
+        "when": "editorTextFocus"
+      },
+      {
+        "command": "tandem.implementMarker",
+        "key": "ctrl+alt+j",
+        "when": "editorTextFocus && !editorReadonly"
       }
     ],
     "configuration": {
@@ -169,7 +179,10 @@
         },
         "tandem.diagnostics.scope": {
           "type": "string",
-          "enum": ["workspace", "all"],
+          "enum": [
+            "workspace",
+            "all"
+          ],
           "enumDescriptions": [
             "只统计工作区内的文件（推荐）",
             "统计 VS Code 报告的全部文件，含依赖库与 SDK"
@@ -191,7 +204,11 @@
         },
         "tandem.diagnostics.minSeverity": {
           "type": "string",
-          "enum": ["error", "warning", "all"],
+          "enum": [
+            "error",
+            "warning",
+            "all"
+          ],
           "enumDescriptions": [
             "只归因错误（推荐）—— 警告往往成百上千条，会把真正的错误挤出视野",
             "错误 + 警告一起归因",
