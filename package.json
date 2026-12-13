@@ -2,7 +2,7 @@
   "name": "tandem-code",
   "displayName": "共驾 Tandem Code",
   "description": "看得懂 · 不会错 · 想得通 —— 报错治理与代码理解助手",
-  "version": "0.0.6",
+  "version": "0.0.7",
   "publisher": "spxzy-si",
   "license": "MIT",
   "engines": {
@@ -176,10 +176,10 @@
         },
         "tandem.provider.thinkingBudget": {
           "type": "number",
-          "default": 2048,
+          "default": 8192,
           "minimum": 0,
           "maximum": 16000,
-          "description": "推理链预算（token）。用它换取更深的思考，而不是靠换更慢的模型。0 = 不发这个参数，用服务端默认。注意：这个端点认 thinking_budget，不认 reasoning_effort —— 后者会回 200 却把推理压成 0 字。"
+          "description": "推理深度。注意：它不原样发给端点 —— 端点的这个模型只认 reasoning_effort 档位（low/high/max），不认 thinking_budget。代码按 0=关、≤1024=low、≤4096=high、更大=max 换算。想最快选 1024，想最深选 5000 以上。"
         },
         "tandem.diagnostics.enabled": {
           "type": "boolean",

@@ -17,7 +17,7 @@
  */
 
 import * as vscode from 'vscode';
-import { resolveProvider } from '../config';
+import { effortOf, resolveProvider } from '../config';
 import { chat, describeFailure } from '../llm/client';
 import { rewriteSelectionPrompt } from '../understand/prompts';
 import { buildSnapshot, diffSnapshots, type RawDiagnostic, type Severity } from '../verify/diagnostics';
@@ -140,7 +140,7 @@ export async function batchFix(
     endLine: endLine + 1,
   });
 
-  const budget = resolved.config.thinkingBudget;
+  const effort = effortOf(resolved.config.thinkingBudget);
   const timeoutMs = Math.max(resolved.config.timeoutMs, MIN_TIMEOUT_MS);
 
   let newCode: string;
@@ -166,11 +166,11 @@ export async function batchFix(
               { role: 'system', content: spec.system },
               { role: 'user', content: spec.user },
             ],
-            // 与 @tandem 同一口径：推理能吃掉远超预算的额度，给足但要压在上限内
-            maxTokens: Math.min(spec.maxTokens + Math.max(budget * 2, 4096), 8192),
+            // 与 @tandem 同口径：按模型真实 output 上限（384000）给 32768，不按印象压 8k
+            maxTokens: 32_768,
             temperature: 0.2,
             timeoutMs,
-            extraBody: budget > 0 ? { thinking_budget: budget } : undefined,
+            extraBody: effort ? { reasoning_effort: effort } : undefined,
             signal: bridge.signal,
           });
         } finally {

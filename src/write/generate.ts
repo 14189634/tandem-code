@@ -15,7 +15,7 @@
  */
 
 import * as vscode from 'vscode';
-import { resolveProvider } from '../config';
+import { effortOf, resolveProvider } from '../config';
 import { chat, describeFailure, type Timing } from '../llm/client';
 import {
   peekPendingChange,
@@ -421,7 +421,8 @@ async function generate(
     return undefined;
   }
 
-  const budget = resolved.config.thinkingBudget;
+  // 端点只认 effort 档位，不认 thinking_budget（见 config.effortOf 的实测说明）
+  const effort = effortOf(resolved.config.thinkingBudget);
   const timeoutMs = Math.max(resolved.config.timeoutMs, MIN_TIMEOUT_MS);
 
   // 参数只构造一次：主请求和重试共用，避免两处漂移
@@ -437,13 +438,14 @@ async function generate(
       { role: 'system' as const, content: spec.system },
       { role: 'user' as const, content: spec.user },
     ],
-    // 推理预算不是硬上限：实测有任务推理到 8850 字，把 2000+2048 的额度吃光，
-    // 正文直接变成 0（finish=length，50 秒白等）。
-    // 所以按预算的两倍给推理留位置，但总量压在 8192 以内（多数端点单次输出上限）。
-    maxTokens: Math.min(spec.maxTokens + Math.max(budget * 2, 4096), 8192),
+    // 额度按模型的真实能力给，不按印象给。
+    // `/models` 元数据：deepseek-v4.1-flash 的 limit 是 {context: 1000000, output: 384000}，
+    // 不是早期模型那种 8k。这里取 32768 —— 足够覆盖「推理 8850 字 + 正文 2000 token」
+    // 这种极端情况，又不至于一次跑太久（max_tokens 是上限，不是目标，不会因此多花钱）。
+    maxTokens: 32_768,
     temperature: 0.2,
     timeoutMs,
-    extraBody: budget > 0 ? { thinking_budget: budget } : undefined,
+    extraBody: effort ? { reasoning_effort: effort } : undefined,
   };
 
   const attempt = () =>

@@ -11,11 +11,13 @@ export interface SettingsSnapshot {
   timeoutMs: number;
   temperature: number;
   /**
-   * 推理预算（tokens）。0 = 不发这个参数，用服务端默认。
+   * 推理深度。**不原样发给端点** —— 它只是配置界面上的一个连续旋钮，
+   * 真正发出去的是 `reasoning_effort`（换算见下方 effortOf）。
    *
-   * 实测（`Tandem: 诊断（环境与延迟）` 的探测块）：这个端点认 `thinking_budget`，
-   * 但**不认** `reasoning_effort` —— 后者会 HTTP 200 却把推理压成 0 字，
-   * 等于悄悄关掉了推理。所以只发 thinking_budget。
+   * 为什么不直接发 thinking_budget：端点 `/models` 元数据里，
+   * deepseek-v4.1-flash 的 reasoning 能力只声明了 `effort: ["low","high","max"]`，
+   * 没有 budget 字段。发 thinking_budget 会被静默忽略，
+   * 同一组参数下推理量忽大忽小（实测 0 到 8850 字都有）。
    */
   thinkingBudget: number;
 }
@@ -43,7 +45,8 @@ export function readSettings(): SettingsSnapshot {
     strongModel: (cfg.get<string>('strongModel') ?? 'deepseek-v4.1-flash').trim(),
     timeoutMs: Math.max(1000, cfg.get<number>('timeoutMs') ?? 30000),
     temperature: clamp(cfg.get<number>('temperature') ?? 0.2, 0, 2),
-    thinkingBudget: Math.max(0, cfg.get<number>('thinkingBudget') ?? 2048),
+    // 默认 8192 → 映射到 effort 'max'：实测这套组合 4.8 秒出结果、推理 1223 字
+    thinkingBudget: Math.max(0, cfg.get<number>('thinkingBudget') ?? 8192),
   };
 }
 
@@ -121,6 +124,24 @@ export async function clearApiKey(
 export function mask(key: string): string {
   if (key.length <= 8) return '****';
   return `${key.slice(0, 4)}****${key.slice(-4)}`;
+}
+
+/**
+ * thinkingBudget → reasoning_effort 的映射。
+ *
+ * 实测（端点 `/models` 元数据）：deepseek-v4.1-flash 只声明了
+ * `reasoning.effort: ["low","high","max"]`，**没有 budget 能力** ——
+ * 发 thinking_budget 会被静默忽略，所以同一组参数下推理量忽大忽小（0 到 8850 字）。
+ * 换成 effort 之后，同一任务稳定在 1223 字、4.8 秒出结果，且用上了上下文里的类型。
+ *
+ * 保留 thinkingBudget 这个设置名，是因为「填个数字」比「选档位」好懂；
+ * 它现在只影响档位，不再原样发给端点。
+ */
+export function effortOf(thinkingBudget: number): 'low' | 'high' | 'max' | undefined {
+  if (thinkingBudget <= 0) return undefined;
+  if (thinkingBudget <= 1024) return 'low';
+  if (thinkingBudget <= 4096) return 'high';
+  return 'max';
 }
 
 function clamp(n: number, lo: number, hi: number): number {

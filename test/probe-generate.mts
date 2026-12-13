@@ -28,7 +28,8 @@ const baseUrl = (process.env['TC_BASE_URL'] ?? 'https://opencode.ai/zen/go/v1').
 const model = (process.env['TC_MODEL'] ?? 'deepseek-v4.1-flash').trim();
 const budget = Math.max(0, Number(process.env['TC_BUDGET'] ?? '2048') || 0);
 const withBaseline = process.env['TC_BASELINE'] === '1';
-const useEffort = process.env['TC_EFFORT'] === '1';
+/** 'low' | 'high' | 'max'；留空则不发 */
+const effort = (process.env['TC_EFFORT'] ?? '').trim();
 
 if (!apiKey) {
   console.error('缺少 TC_API_KEY（只从环境变量读，不写文件）');
@@ -123,13 +124,13 @@ async function run(label: string, opts: { model: string; useBudget: boolean }): 
           { role: 'system', content: spec.system },
           { role: 'user', content: spec.user },
         ],
-        maxTokens: opts.useBudget ? spec.maxTokens + budget : spec.maxTokens,
+        maxTokens: opts.useBudget ? 32_768 : spec.maxTokens,
         temperature: 0.2,
         timeoutMs: TIMEOUT_MS,
         extraBody: opts.useBudget
           ? {
-              ...(budget > 0 ? { thinking_budget: budget } : {}),
-              ...(useEffort ? { reasoning_effort: 'high' } : {}),
+              ...(budget > 0 && !effort ? { thinking_budget: budget } : {}),
+              ...(effort ? { reasoning_effort: effort } : {}),
             }
           : undefined,
       },

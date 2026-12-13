@@ -10,7 +10,7 @@
  */
 
 import * as vscode from 'vscode';
-import { resolveProvider } from '../config';
+import { effortOf, resolveProvider } from '../config';
 import { chat } from '../llm/client';
 import { ExplainPanel } from '../ui/panel';
 import { findInnermost } from '../verify/analyzer';
@@ -171,6 +171,9 @@ export async function suggestOptions(
     diagnostics,
   });
 
+  // 端点只认 effort 档位，不认 thinking_budget
+  const reasoningEffort = effortOf(resolved.config.thinkingBudget);
+
   let raw = '';
   let elapsed = 0;
   let lastReasoningChars = 0;
@@ -190,16 +193,12 @@ export async function suggestOptions(
             { role: 'system', content: spec.system },
             { role: 'user', content: spec.user },
           ],
-          // 推理和正文共用 max_tokens；不把推理预算加上去，正文会被推理挤掉截断
-          maxTokens: spec.maxTokens + resolved.config.thinkingBudget,
+          // 模型 output 上限是 384000（端点 /models 元数据），不再按 8k 那种旧印象压额度
+          maxTokens: 32_768,
           temperature: 0.3,
           timeoutMs: Math.max(resolved.config.timeoutMs, MIN_TIMEOUT_MS),
-          // 只发 thinking_budget：实测这个端点不认 reasoning_effort，
-          // 后者虽然回 200，却会把推理压成 0 字（等于悄悄关掉推理）。
-          extraBody:
-            resolved.config.thinkingBudget > 0
-              ? { thinking_budget: resolved.config.thinkingBudget }
-              : undefined,
+          // 端点只认 effort 档位，不认 thinking_budget（换算见 config.effortOf）
+          extraBody: reasoningEffort ? { reasoning_effort: reasoningEffort } : undefined,
         }),
     );
     raw = reply.text;
