@@ -17,7 +17,12 @@
 import * as vscode from 'vscode';
 import { resolveProvider } from '../config';
 import { chat, describeFailure, type Timing } from '../llm/client';
-import { setPendingChange, takePendingChange, type PendingChange } from '../suggest/suggest';
+import {
+  peekPendingChange,
+  setPendingChange,
+  takePendingChange,
+  type PendingChange,
+} from '../suggest/suggest';
 import { previewUri, setPreviewContent } from '../suggest/preview';
 import { ExplainPanel } from '../ui/panel';
 import { findInnermost } from '../verify/analyzer';
@@ -196,7 +201,9 @@ export async function rewriteSelection(
 // ---------------------------------------------------------------- ③ 应用
 
 export async function applyPending(output: vscode.OutputChannel): Promise<void> {
-  const pending = takePendingChange();
+  // 用 peek 而不是 take：闸门拒绝时改动要留着，用户还能重试一次。
+  // take 的话一次误判就把生成结果弄丢了。
+  const pending = peekPendingChange();
   if (!pending) {
     void vscode.window.showInformationMessage(
       'Tandem: 没有待应用的改动。先出方案或生成实现，选中后再来',
@@ -204,29 +211,55 @@ export async function applyPending(output: vscode.OutputChannel): Promise<void> 
     return;
   }
 
+  // 定位文件：优先绝对路径。多根工作区里相对路径会拼到第一个文件夹上去。
+  const target = pending.filePath
+    ? vscode.Uri.file(pending.filePath)
+    : vscode.Uri.joinPath(
+        vscode.workspace.workspaceFolders?.[0]?.uri ?? vscode.Uri.file('.'),
+        pending.file,
+      );
+
   let doc: vscode.TextDocument;
   try {
-    doc = await vscode.workspace.openTextDocument(
-      vscode.Uri.joinPath(vscode.workspace.workspaceFolders?.[0]?.uri ?? vscode.Uri.file(''), pending.file),
-    );
+    doc = await vscode.workspace.openTextDocument(target);
   } catch (err) {
     void vscode.window.showErrorMessage(`Tandem: 打不开 ${pending.file}`);
     output.appendLine(`[write] 打开失败：${err instanceof Error ? err.message : String(err)}`);
     return;
   }
 
-  // 闸门 ①：行号快照比对 —— 生成期间文件被改过就作废
   const currentLines = doc.getText().split(/\r?\n/);
-  if (pending.endLine >= currentLines.length && pending.startLine >= currentLines.length) {
+  const inserting = pending.startLine > pending.endLine;
+
+  // 闸门 ①：行号快照比对 —— 生成期间文件被改过就作废
+  if (pending.startLine > currentLines.length) {
     void vscode.window.showErrorMessage('Tandem: 文件已经变了，这次改动作废，请重新生成');
     return;
   }
-  if (pending.originalSlice !== undefined) {
+  if (!inserting && pending.endLine >= currentLines.length) {
+    void vscode.window.showErrorMessage('Tandem: 文件变短了，这次改动作废，请重新生成');
+    return;
+  }
+  if (!inserting && pending.originalSlice !== undefined) {
     const slice = currentLines.slice(pending.startLine, pending.endLine + 1).join('\n');
     if (slice !== pending.originalSlice) {
       output.appendLine('[write] 拒绝：目标范围的内容已经变了');
       void vscode.window.showErrorMessage(
         'Tandem: 你在这期间改了这段代码，为避免覆盖你的修改，这次改动作废',
+      );
+      return;
+    }
+  }
+  // 纯插入没有原文可比，用锚点行兜底：插入点上方那行必须没变。
+  // 少了这道检查，生成期间往文件上方插几行，代码就会被插到错位置。
+  if (inserting && pending.anchorLine !== undefined && pending.anchorLineText !== undefined) {
+    const actual = currentLines[pending.anchorLine] ?? '';
+    if (actual !== pending.anchorLineText) {
+      output.appendLine(
+        `[write] 拒绝：第 ${pending.anchorLine + 1} 行已变（原「${pending.anchorLineText.slice(0, 40)}」→ 现「${actual.slice(0, 40)}」）`,
+      );
+      void vscode.window.showErrorMessage(
+        'Tandem: 生成期间文件上方有改动，插入位置可能已经不对，这次改动作废',
       );
       return;
     }
@@ -253,7 +286,7 @@ export async function applyPending(output: vscode.OutputChannel): Promise<void> 
   }
 
   const edit = new vscode.WorkspaceEdit();
-  if (pending.startLine > pending.endLine) {
+  if (inserting) {
     edit.insert(doc.uri, new vscode.Position(pending.startLine, 0), `${pending.code}\n`);
   } else {
     const endText = doc.lineAt(Math.min(pending.endLine, doc.lineCount - 1)).text;
@@ -270,10 +303,22 @@ export async function applyPending(output: vscode.OutputChannel): Promise<void> 
     return;
   }
 
-  output.appendLine(`[write] 已应用「${pending.title}」到 ${pending.file}`);
-  await vscode.window.showTextDocument(doc, { preview: false });
+  takePendingChange(); // 真正写进去了才清空
+
+  // 把改动处滚进视野并选中。
+  // 少了这一步，文件是打开了，但改动在屏幕外 —— 用户看到的就是「什么都没发生」。
+  const added = pending.code.split('\n').length;
+  const firstLine = Math.min(pending.startLine, Math.max(0, doc.lineCount - 1));
+  const lastLine = Math.min(firstLine + added - 1, Math.max(0, doc.lineCount - 1));
+  const range = new vscode.Range(firstLine, 0, lastLine, doc.lineAt(lastLine).text.length);
+  const editor = await vscode.window.showTextDocument(doc, { preview: false });
+  editor.selection = new vscode.Selection(range.start, range.end);
+  editor.revealRange(range, vscode.TextEditorRevealType.InCenter);
+
+  const where = `第 ${firstLine + 1}–${lastLine + 1} 行`;
+  output.appendLine(`[write] 已应用「${pending.title}」到 ${pending.file}（${where}）`);
   void vscode.window.showInformationMessage(
-    `已应用「${pending.title}」—— Ctrl+Z 一次就能撤回`,
+    `已写入编辑器${where}。还没存盘 —— Ctrl+S 保存，Ctrl+Z 撤回`,
   );
 }
 
@@ -304,8 +349,11 @@ async function register(args: RegisterArgs): Promise<void> {
 
   const originalSlice = startLine <= endLine ? lines.slice(startLine, endLine + 1).join('\n') : '';
 
+  // 纯插入没有原文快照，用插入点上方那一行当锚点，防止位置漂移
+  const anchorLine = startLine > 0 ? startLine - 1 : 0;
   setPendingChange({
     file: relPathOf(doc.uri) ?? doc.fileName,
+    filePath: doc.uri.fsPath,
     startLine,
     endLine,
     code,
@@ -314,6 +362,8 @@ async function register(args: RegisterArgs): Promise<void> {
     createdAt: Date.now(),
     preserve,
     originalSlice,
+    anchorLine,
+    anchorLineText: lines[anchorLine] ?? '',
   } satisfies PendingChange);
 
   try {

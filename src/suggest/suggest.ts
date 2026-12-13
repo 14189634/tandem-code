@@ -31,8 +31,14 @@ const MIN_TIMEOUT_MS = 180_000;
 const MAX_DIAGNOSTICS_IN_PROMPT = 8;
 
 export interface PendingChange {
-  /** 工作区相对路径 */
+  /** 工作区相对路径（给人看的） */
   file: string;
+  /**
+   * 绝对路径。
+   * 多根工作区里 `file` 是相对「它所属的那个文件夹」的路径，
+   * 只靠它拼回去会指到第一个文件夹 —— 应用时优先用这个。
+   */
+  filePath?: string;
   /** 0-based，含 */
   startLine: number;
   /** 0-based，含；startLine > endLine 表示纯插入（插在 startLine 之前） */
@@ -45,6 +51,12 @@ export interface PendingChange {
   preserve?: string[];
   /** 生成时该范围的原文快照；应用前比对，防止覆盖你在这期间的手改 */
   originalSlice?: string;
+  /**
+   * 纯插入时没有原文可比，用插入点上方那一行做锚点。
+   * 少了它，用户在生成期间往文件上方插了几行，代码就会被插到错位置。
+   */
+  anchorLine?: number;
+  anchorLineText?: string;
 }
 
 interface SuggestState {

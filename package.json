@@ -2,7 +2,7 @@
   "name": "tandem-code",
   "displayName": "共驾 Tandem Code",
   "description": "看得懂 · 不会错 · 想得通 —— 报错治理与代码理解助手",
-  "version": "0.0.4",
+  "version": "0.0.5",
   "publisher": "spxzy-si",
   "license": "MIT",
   "engines": {
