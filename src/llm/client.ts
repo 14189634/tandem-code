@@ -22,6 +22,11 @@ export interface Timing {
   /** 推理文本累计字符数（不计入 chars） */
   reasoningChars: number;
   httpStatus: number | null;
+  /**
+   * 服务端给的结束原因。
+   * `stop` = 正常说完；`length` = token 用尽被截断（正文可能是空的，全被推理吃了）。
+   */
+  finishReason: string | null;
 }
 
 export function newTiming(): Timing {
@@ -35,6 +40,7 @@ export function newTiming(): Timing {
     chars: 0,
     reasoningChars: 0,
     httpStatus: null,
+    finishReason: null,
   };
 }
 
@@ -172,8 +178,12 @@ export async function* streamChat(
 
         let delta: DeltaShape = {};
         try {
-          const parsed = JSON.parse(payload) as { choices?: Array<{ delta?: DeltaShape }> };
-          delta = parsed.choices?.[0]?.delta ?? {};
+          const parsed = JSON.parse(payload) as {
+            choices?: Array<{ delta?: DeltaShape; finish_reason?: string | null }>;
+          };
+          const choice = parsed.choices?.[0];
+          if (choice?.finish_reason) timing.finishReason = choice.finish_reason;
+          delta = choice?.delta ?? {};
         } catch {
           continue; // 半截行或非 JSON，跳过而不是整条失败
         }
@@ -214,6 +224,17 @@ export async function chat(
 ): Promise<{ text: string; timing: Timing }> {
   let text = '';
   for await (const delta of streamChat(req, timing)) text += delta;
+
+  // 200 + 零内容：跨境链路上常见的「连接建好了、流却是空的」。
+  // 不在这里拦住的话，上层只会看到「模型没有返回代码」，
+  // 让人误以为是模型不肯写 —— 而真正的原因是一个字节都没传过来。
+  if (text.length === 0 && timing.reasoningChars === 0) {
+    throw new ChatError(
+      `服务端返回 HTTP ${timing.httpStatus ?? '?'} 但没有任何内容` +
+        `（${Math.round(timing.totalMs)} ms，finish=${timing.finishReason ?? '未给'}）`,
+      timing.httpStatus ?? undefined,
+    );
+  }
   return { text, timing };
 }
 

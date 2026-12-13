@@ -16,7 +16,7 @@
 
 import * as vscode from 'vscode';
 import { resolveProvider } from '../config';
-import { chat, describeFailure } from '../llm/client';
+import { chat, describeFailure, type Timing } from '../llm/client';
 import { setPendingChange, takePendingChange, type PendingChange } from '../suggest/suggest';
 import { previewUri, setPreviewContent } from '../suggest/preview';
 import { ExplainPanel } from '../ui/panel';
@@ -350,8 +350,28 @@ async function generate(
   const budget = resolved.config.thinkingBudget;
   const timeoutMs = Math.max(resolved.config.timeoutMs, MIN_TIMEOUT_MS);
 
-  try {
-    const reply = await vscode.window.withProgress(
+  // 参数只构造一次：主请求和重试共用，避免两处漂移
+  const req = {
+    baseUrl: resolved.config.baseUrl,
+    apiKey: resolved.config.apiKey,
+    sessionId: resolved.config.sessionId,
+    // 写代码用**快模型 + 推理预算**，不换强模型。
+    // 实测：v4-pro 首正文 20 秒起、抖动时到 3 分钟；flash 同一任务 2.7–3.9 秒。
+    // 深度来自推理预算，不来自模型档位。
+    model: resolved.config.fastModel,
+    messages: [
+      { role: 'system' as const, content: spec.system },
+      { role: 'user' as const, content: spec.user },
+    ],
+    // 推理和正文共用 max_tokens：不把预算加进去，正文会被推理挤掉截断
+    maxTokens: spec.maxTokens + budget,
+    temperature: 0.2,
+    timeoutMs,
+    extraBody: budget > 0 ? { thinking_budget: budget } : undefined,
+  };
+
+  const attempt = () =>
+    vscode.window.withProgress(
       {
         location: vscode.ProgressLocation.Notification,
         title: `Tandem: ${progressTitle}`,
@@ -362,35 +382,44 @@ async function generate(
         const bridge = new AbortController();
         const sub = token.onCancellationRequested(() => bridge.abort());
         try {
-          return await chat({
-            baseUrl: resolved.config.baseUrl,
-            apiKey: resolved.config.apiKey,
-            sessionId: resolved.config.sessionId,
-            // 写代码用**快模型 + 推理预算**，不换强模型。
-            // 原因（实测）：v4-pro 在跨境链路上单次 2 分钟起，180 秒超时是常态而不是意外；
-            // 而 flash + thinking_budget=2048 出 3 个完整方案只用 28 秒、推理链 8500 字。
-            // 深度来自推理预算，不来自模型档位。
-            model: resolved.config.fastModel,
-            messages: [
-              { role: 'system', content: spec.system },
-              { role: 'user', content: spec.user },
-            ],
-            // 推理和正文共用 max_tokens：不把预算加进去，正文会被推理挤掉截断
-            maxTokens: spec.maxTokens + budget,
-            temperature: 0.2,
-            timeoutMs,
-            extraBody: budget > 0 ? { thinking_budget: budget } : undefined,
-            signal: bridge.signal,
-          });
+          return await chat({ ...req, signal: bridge.signal });
         } finally {
           sub.dispose();
         }
       },
     );
 
+  try {
+    let reply: { text: string; timing: Timing };
+    try {
+      reply = await attempt();
+    } catch (err) {
+      const msg = describeFailure(err, timeoutMs);
+      // 空流是跨境链路的常见瞬时故障：200 回来了、内容一个字节没有。
+      // 重试一次通常就好，不必让用户手动再按一次快捷键。
+      if (!/没有任何内容/.test(msg)) throw err;
+      output.appendLine(`[write] ${msg} —— 重试一次`);
+      reply = await attempt();
+    }
+
     const code = stripCodeFence(reply.text);
     if (code.trim().length === 0) {
-      void vscode.window.showWarningMessage('Tandem: 模型没有返回代码');
+      // 走到这里说明有内容但全被推理占了，或者只剩空白。
+      output.appendLine(
+        `[write] 空返回 · 正文 0 字 · 推理 ${reply.timing.reasoningChars} 字 · ` +
+          `finish=${reply.timing.finishReason ?? '未给'} · HTTP ${reply.timing.httpStatus ?? '?'} · ` +
+          `总 ${Math.round(reply.timing.totalMs)} ms`,
+      );
+      if (reply.text.trim().length > 0) {
+        output.appendLine(`[write] 原文前 200 字：${reply.text.slice(0, 200)}`);
+      }
+      const hint =
+        reply.timing.finishReason === 'length'
+          ? 'token 用尽了，正文被截断。调小 tandem.provider.thinkingBudget 再试'
+          : reply.timing.reasoningChars > 0
+            ? '模型只输出了推理、没写正文。调小 thinkingBudget，或在注释里写得更具体'
+            : '模型返回了空内容。输出面板的 Tandem Code 频道有原始数字';
+      void vscode.window.showWarningMessage(`Tandem: 模型没有返回代码 —— ${hint}`);
       return undefined;
     }
     output.appendLine(

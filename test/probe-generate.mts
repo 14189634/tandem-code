@@ -27,6 +27,7 @@ const baseUrl = (process.env['TC_BASE_URL'] ?? 'https://opencode.ai/zen/go/v1').
 const model = (process.env['TC_MODEL'] ?? 'deepseek-v4.1-flash').trim();
 const budget = Math.max(0, Number(process.env['TC_BUDGET'] ?? '2048') || 0);
 const withBaseline = process.env['TC_BASELINE'] === '1';
+const useEffort = process.env['TC_EFFORT'] === '1';
 
 if (!apiKey) {
   console.error('缺少 TC_API_KEY（只从环境变量读，不写文件）');
@@ -97,7 +98,12 @@ async function run(label: string, opts: { model: string; useBudget: boolean }): 
         maxTokens: opts.useBudget ? spec.maxTokens + budget : spec.maxTokens,
         temperature: 0.2,
         timeoutMs: TIMEOUT_MS,
-        extraBody: opts.useBudget && budget > 0 ? { thinking_budget: budget } : undefined,
+        extraBody: opts.useBudget
+          ? {
+              ...(budget > 0 ? { thinking_budget: budget } : {}),
+              ...(useEffort ? { reasoning_effort: 'high' } : {}),
+            }
+          : undefined,
       },
       timing,
     )) {
@@ -132,7 +138,7 @@ async function run(label: string, opts: { model: string; useBudget: boolean }): 
 
   console.log(`${ok ? '✓' : '✗'} ${label}`);
   console.log(
-    `    首推理 ${fmt(timing.firstReasoningMs)} · 首正文 ${fmt(timing.firstContentMs)} · 总 ${fmt(ok ? timing.totalMs : wall)}`,
+    `    首推理 ${fmt(timing.firstReasoningMs)} · 首正文 ${fmt(timing.firstContentMs)} · 总 ${fmt(ok ? timing.totalMs : wall)} · finish=${timing.finishReason ?? '未给'}`,
   );
   if (ok) {
     console.log(`    推理 ${timing.reasoningChars} 字 · 正文 ${body.length} 字 / ${body.split('\n').length} 行`);
