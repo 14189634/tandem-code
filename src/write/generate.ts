@@ -31,7 +31,8 @@ import {
   type TandemMarker,
 } from './edit';
 
-const MIN_TIMEOUT_MS = 60_000;
+/** 生成代码比解释慢得多；60 秒实测会被 abort（v4-pro + 跨境 + reasoning） */
+const MIN_TIMEOUT_MS = 180_000;
 /** 生成时给模型看的上下文行数 */
 const CONTEXT_LINES = 25;
 

@@ -16,8 +16,15 @@ import { suggestOptionsPrompt } from '../understand/prompts';
 import { describeOptions, parseOptions, type SuggestOption } from './options';
 import { previewUri, setPreviewContent } from './preview';
 
-/** 方案生成比解释慢得多，给的超时至少 60 秒 */
-const MIN_TIMEOUT_MS = 60_000;
+/**
+ * 方案生成比解释慢得多。
+ *
+ * 实测（2026-12-13）：`deepseek-v4-pro` + max_tokens 2400 + 跨境链路，
+ * 60 秒会被 AbortSignal 打断 —— 日志里就是 `aborted due to timeout`。
+ * 强模型带 reasoning，2400 token 里还有一大截被推理吃掉，正文迟迟不落。
+ * 给到 180 秒：宁可慢，也不要让用户等了一分钟后拿到"请求失败"。
+ */
+const MIN_TIMEOUT_MS = 180_000;
 /** 附件里最多列几条报错 */
 const MAX_DIAGNOSTICS_IN_PROMPT = 8;
 

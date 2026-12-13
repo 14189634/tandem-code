@@ -26,7 +26,8 @@ import type { RootCause } from '../verify/attribution';
 import { stripCodeFence } from './edit';
 import { createSnapshot, listSnapshots, readForSnapshot, restoreSnapshot } from './snapshot';
 
-const MIN_TIMEOUT_MS = 60_000;
+/** 批量修复要生成整段替换代码，给足余量；60 秒实测会被 abort */
+const MIN_TIMEOUT_MS = 180_000;
 /** 应用后等多久让语言服务重新算诊断 */
 const DIAGNOSTIC_SETTLE_MS = 1500;
 
