@@ -27,7 +27,7 @@ import { previewUri, setPreviewContent } from '../suggest/preview';
 import { ExplainPanel } from '../ui/panel';
 import { findInnermost } from '../verify/analyzer';
 import { implementMarkerPrompt, rewriteSelectionPrompt } from '../understand/prompts';
-import { buildContext } from './context';
+import { buildContext, type ExternalSegment } from './context';
 import {
   applyReplacement,
   commentsPreserved,
@@ -36,6 +36,7 @@ import {
   stripCodeFence,
   type TandemMarker,
 } from './edit';
+import { formatUseReport, resolveUses } from './external';
 
 /** 生成代码比解释慢得多；60 秒实测会被 abort（v4-pro + 跨境 + reasoning） */
 const MIN_TIMEOUT_MS = 180_000;
@@ -68,26 +69,47 @@ export async function generateFromMarker(
   if (!marker) return;
 
   // ---- 确定替换范围 ----
+  // `@use` 行写在 `@tandem` 下方，而替换从注释下一行开始 —— 不跳过它们，
+  // 生成的代码会把用户写的 `@use` 一起覆盖掉。所以起点要往后推「@use 块占的行数」。
+  const bodyLine = marker.line + 1 + marker.useLineCount;
+
   const symbols = await symbolsOf(doc.uri);
-  const nextLine = Math.min(marker.line + 1, Math.max(0, doc.lineCount - 1));
+  const nextLine = Math.min(bodyLine, Math.max(0, doc.lineCount - 1));
   const located = findInnermost(symbols, new vscode.Position(nextLine, marker.indent.length));
 
   let startLine: number;
   let endLine: number;
   let signature = '';
 
-  if (located && located.symbol.range.start.line > marker.line) {
-    // 注释下面紧跟一个符号：整个替换掉（**注释行不在范围内**）
+  if (located && located.symbol.range.start.line >= bodyLine) {
+    // 注释下面紧跟一个符号：整个替换掉（**注释行与 @use 行都不在范围内**）
     startLine = located.symbol.range.start.line;
     endLine = located.symbol.range.end.line;
     signature = signatureOf(doc, located.symbol);
   } else {
-    // 注释在文件里、函数外，或者本身就在函数体内：纯插入
-    startLine = marker.line + 1;
-    endLine = marker.line;
+    // 注释在文件里、函数外，或者本身就在函数体内：纯插入（插在 @use 块之后）
+    startLine = bodyLine;
+    endLine = bodyLine - 1;
   }
 
-  // ---- 上下文：文件头部 + 当前符号声明 + 注释上方 ----
+  // ---- 外部上下文：@use 指定的别的文件 ----
+  // 路径不存在、符号找不到、用户取消预算确认，都直接中止 —— 用户划定了上下文
+  // 却没给到，生成出来的代码不可信，不如不生成。
+  let external: ExternalSegment[] | undefined;
+  if (marker.uses.length > 0) {
+    if (marker.usesTruncated) {
+      // 撞了行数上限：后面还有 @use 没读进来。少读要让人知道，不能装作读全了
+      output.appendLine('[write] @use 行数超过上限，后面几行没有读取');
+      void vscode.window.showWarningMessage(
+        'Tandem: 这个 @tandem 下面的 @use 行太多，只读了前面一部分。把用不到的删掉再试',
+      );
+    }
+    external = await resolveUses(marker.uses, doc.uri, output);
+    if (!external) return;
+    for (const line of formatUseReport(external)) output.appendLine(line);
+  }
+
+  // ---- 上下文：文件头部 + 当前符号声明 + 注释上方 + @use 外部文件 ----
   // 只取注释上方 25 行会让模型看不见类型定义 —— 长文件里质量掉一半的原因就在这。
   const bundle = buildContext({
     lines: doc.getText().split(/\r?\n/),
@@ -97,11 +119,15 @@ export async function generateFromMarker(
         ? located.symbol.range.start.line
         : undefined,
     nearLines: CONTEXT_LINES,
+    external,
   });
   output.appendLine(
     `[write] 上下文 ${bundle.lineCount} 行 · ` +
       bundle.segments.map((s) => `${s.label}(${s.startLine + 1}–${s.endLine + 1})`).join(' / '),
   );
+  if (bundle.externalLineCount > 0) {
+    output.appendLine(`[write] 上下文另含 @use 外部 ${bundle.externalLineCount} 行`);
+  }
 
   const spec = implementMarkerPrompt({
     file: relPathOf(doc.uri) ?? doc.fileName,
@@ -121,7 +147,8 @@ export async function generateFromMarker(
     endLine,
     code: indented,
     title: `@tandem ${marker.instruction || '实现'}`,
-    preserve: [marker.raw],
+    // `@use` 行也是用户写的注释，一样不许被生成结果破坏
+    preserve: [marker.raw, ...marker.useRaws],
     output,
   });
 }

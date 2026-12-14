@@ -24,8 +24,33 @@ export interface ContextBundle {
   /** 已渲染好的 markdown，直接塞进 prompt */
   markdown: string;
   segments: ContextSegment[];
-  /** 送进去的总行数（不含省略标记） */
+  /** 送进去的**本文件**行数（不含省略标记，也不含 @use 外部段） */
   lineCount: number;
+  /** 外部 `@use` 段的正文行数；没有 @use 时为 0 */
+  externalLineCount: number;
+  /** 外部 `@use` 段清单，给 OutputChannel 打「读了什么」的清单 */
+  external: ExternalSegment[];
+}
+
+/**
+ * 一段来自**别的文件**的上下文（`@use` 读出来的）。
+ *
+ * 行号是**源文件里**的真实行号（1-based），不是当前文件的 —— 标注错了模型会把
+ * 「第 40 行」当成当前文件的位置去猜。
+ */
+export interface ExternalSegment {
+  /** 段落标签：`src/types.ts` / `src/store.ts#Store` / `src/api/client.ts:10-40` */
+  label: string;
+  /** 这段正文（已按截断规则切好） */
+  lines: readonly string[];
+  /** 1-based：这段在源文件里的起始行 */
+  startLine: number;
+  /** 1-based：这段在源文件里的结束行 */
+  endLine: number;
+  /** 源文件总行数（截断时用来标注「原 N 行」） */
+  totalLines: number;
+  /** 被截断：只送了前 USE_TRUNCATE_LINES 行 */
+  truncated: boolean;
 }
 
 export interface BuildContextArgs {
@@ -38,6 +63,11 @@ export interface BuildContextArgs {
   nearLines?: number;
   /** 文件头部取多少行 */
   headLines?: number;
+  /**
+   * `@use` 引入的外部文件内容。
+   * 由调用方（IO 层）读好再传进来 —— 这个函数不碰磁盘，测试里能直接喂假数据。
+   */
+  external?: readonly ExternalSegment[];
 }
 
 export const DEFAULT_NEAR_LINES = 25;
@@ -88,11 +118,38 @@ export function buildContext(args: BuildContextArgs): ContextBundle {
     endLine: s.endLine,
   }));
 
+  const external = [...(args.external ?? [])];
+  const localMarkdown = render(lines, segments);
+  const externalMarkdown = renderExternal(external);
+
   return {
-    markdown: render(lines, segments),
+    markdown: [localMarkdown, externalMarkdown].filter((s) => s.length > 0).join('\n\n'),
     segments,
     lineCount: segments.reduce((n, s) => n + (s.endLine - s.startLine + 1), 0),
+    externalLineCount: external.reduce((n, s) => n + s.lines.length, 0),
+    external,
   };
+}
+
+/**
+ * 渲染外部段。
+ *
+ * 每段一个 `### 标签（第 N–M 行）` 标题，和本文件段的格式保持一致 —— 模型对
+ * 「标题 + 围栏」这套结构的理解已经在现有 prompt 里验证过了，不另起格式。
+ * 截断的说明放在标题里（围栏外）：写进围栏里会被模型当成代码抄出去。
+ */
+function renderExternal(segments: readonly ExternalSegment[]): string {
+  return segments
+    .map((s) => {
+      const label = s.truncated ? `${s.label} · 已截断（原 ${s.totalLines} 行）` : s.label;
+      return (
+        `### ${label}（第 ${s.startLine}–${s.endLine} 行）\n` +
+        '```\n' +
+        s.lines.join('\n') +
+        '\n```'
+      );
+    })
+    .join('\n\n');
 }
 
 /** 相邻或重叠的段合并，标签也合并 —— 否则同一段代码会被送两遍 */
