@@ -17,8 +17,9 @@
  */
 
 import * as vscode from 'vscode';
-import { effortOf, resolveProvider } from '../config';
+import { effortOf, MIN_TIMEOUT_MS, resolveProvider } from '../config';
 import { chat, describeFailure } from '../llm/client';
+import { nextEffort, retryBudget, shouldRetryLower, type Effort } from '../llm/retry';
 import { rewriteSelectionPrompt } from '../understand/prompts';
 import { buildSnapshot, diffSnapshots, type RawDiagnostic, type Severity } from '../verify/diagnostics';
 import { analyzeDiagnostics, findInnermost } from '../verify/analyzer';
@@ -26,8 +27,8 @@ import type { RootCause } from '../verify/attribution';
 import { stripCodeFence } from './edit';
 import { createSnapshot, listSnapshots, readForSnapshot, restoreSnapshot } from './snapshot';
 
-/** 批量修复要生成整段替换代码，给足余量；60 秒实测会被 abort */
-const MIN_TIMEOUT_MS = 180_000;
+/** 批量修复的 max_tokens 基准（与 @tandem 同口径，预算吃光时按 retryBudget 翻倍） */
+const BATCH_MAX_TOKENS = 32_768;
 /** 应用后等多久让语言服务重新算诊断 */
 const DIAGNOSTIC_SETTLE_MS = 1500;
 
@@ -140,12 +141,12 @@ export async function batchFix(
     endLine: endLine + 1,
   });
 
-  const effort = effortOf(resolved.config.thinkingBudget);
+  let effort = effortOf(resolved.config.thinkingBudget);
   const timeoutMs = Math.max(resolved.config.timeoutMs, MIN_TIMEOUT_MS);
+  let maxTokens = BATCH_MAX_TOKENS;
 
-  let newCode: string;
-  try {
-    const reply = await vscode.window.withProgress(
+  const attempt = (effort: Effort | undefined, budget: number) =>
+    vscode.window.withProgress(
       {
         location: vscode.ProgressLocation.Notification,
         title: 'Tandem: 正在生成修复…',
@@ -167,7 +168,7 @@ export async function batchFix(
               { role: 'user', content: spec.user },
             ],
             // 与 @tandem 同口径：按模型真实 output 上限（384000）给 32768，不按印象压 8k
-            maxTokens: 32_768,
+            maxTokens: budget,
             temperature: 0.2,
             timeoutMs,
             extraBody: effort ? { reasoning_effort: effort } : undefined,
@@ -178,6 +179,36 @@ export async function batchFix(
         }
       },
     );
+
+  let newCode: string;
+  try {
+    let reply = await attempt(effort, maxTokens);
+
+    // 推理把预算吃光 → 自动降档重试一次（原来只弹「调小 thinkingBudget」，
+    // 用户得自己再跑一遍整条归因流程）。
+    const signals = {
+      textLen: reply.text.trim().length,
+      reasoningChars: reply.timing.reasoningChars,
+      finishReason: reply.timing.finishReason,
+      attempt: 1,
+    };
+    if (shouldRetryLower(signals)) {
+      const lowered = nextEffort(effort);
+      const widened = retryBudget(maxTokens);
+      output.appendLine(
+        `推理把预算吃光（正文 0 字 · 推理 ${reply.timing.reasoningChars} 字 · ` +
+          `finish=${reply.timing.finishReason ?? '未给'}）—— ` +
+          `降档重试：effort ${effort ?? '未发'} → ${lowered ?? '未发'}，max_tokens ${maxTokens} → ${widened}`,
+      );
+      effort = lowered;
+      maxTokens = widened;
+      reply = await attempt(effort, maxTokens);
+      output.appendLine(
+        `重试结果 · 正文 ${reply.text.trim().length} 字 · 推理 ${reply.timing.reasoningChars} 字 · ` +
+          `finish=${reply.timing.finishReason ?? '未给'} · HTTP ${reply.timing.httpStatus ?? '?'}`,
+      );
+    }
+
     newCode = stripCodeFence(reply.text);
   } catch (err) {
     const msg = describeFailure(err, timeoutMs);
@@ -187,7 +218,13 @@ export async function batchFix(
   }
 
   if (newCode.trim().length === 0) {
-    void vscode.window.showWarningMessage('Tandem: 模型没有返回代码');
+    output.appendLine(
+      `空返回（已自动降档重试一次）· 末次 effort=${effort ?? '未发'} · max_tokens=${maxTokens}`,
+    );
+    void vscode.window.showWarningMessage(
+      'Tandem: 模型没有返回代码 —— 两次都被推理占满预算。调小 tandem.provider.thinkingBudget，' +
+        '或把 tandem.provider.fastModel 换成推理更少的模型',
+    );
     return;
   }
   if (/^\/\/\s*做不到[:：]/.test(newCode)) {

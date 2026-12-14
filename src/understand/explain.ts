@@ -11,8 +11,9 @@
 
 import { join } from 'node:path';
 import * as vscode from 'vscode';
-import { resolveProvider } from '../config';
+import { effortOf, EXPLAIN_MAX_TOKENS, MIN_TIMEOUT_MS, resolveProvider } from '../config';
 import { chat } from '../llm/client';
+import { nextEffort, retryBudget, shouldRetryLower, type Effort } from '../llm/retry';
 import { ExplainPanel } from '../ui/panel';
 import { findInnermost } from '../verify/analyzer';
 import {
@@ -57,8 +58,13 @@ async function callModel(
     return undefined;
   }
 
-  try {
-    const { text, timing } = await vscode.window.withProgress(
+  // 超时下限与生成路径同一口径（常量在 config.ts，只此一份）。
+  // 原来这里裸传 resolved.config.timeoutMs，默认 30 秒 —— 解释整文件要送
+  // 400 行正文 + 符号大纲，跨境链路上必然撞超时，这是用户报的第一现象。
+  const timeoutMs = Math.max(resolved.config.timeoutMs, MIN_TIMEOUT_MS);
+
+  const requestOnce = (effort: Effort | undefined, maxTokens: number) =>
+    vscode.window.withProgress(
       { location: vscode.ProgressLocation.Window, title: 'Tandem: 正在理解…' },
       () =>
         chat({
@@ -70,20 +76,73 @@ async function callModel(
             { role: 'system', content: spec.system },
             { role: 'user', content: spec.user },
           ],
-          maxTokens: spec.maxTokens,
+          maxTokens,
           temperature: 0.2,
-          timeoutMs: resolved.config.timeoutMs,
+          timeoutMs,
+          // 端点只认 effort 档位，不认 thinking_budget（见 config.effortOf 的实测说明）。
+          // 原来这里完全没有 extraBody，等于让端点按默认深度推理 —— 第二现象的直接成因。
+          extraBody: effort ? { reasoning_effort: effort } : undefined,
         }),
     );
 
-    const trimmed = text.trim();
+  try {
+    let effort = effortOf(resolved.config.thinkingBudget);
+    let maxTokens = EXPLAIN_MAX_TOKENS;
+    let attempt = 1;
+    let reply = await requestOnce(effort, maxTokens);
+
+    // 两次请求的上限由 shouldRetryLower 的 attempt 硬上限保证，环路必然终止。
+    for (;;) {
+      const textLen = reply.text.trim().length;
+      // 每次尝试都留痕：不记录的话，用户只能看见「失败」两个字，
+      // 无从判断是推理吃光了预算、还是链路把内容吃了。
+      output.appendLine(
+        `[understand] 第 ${attempt} 次 · effort=${effort ?? '未发'} · max_tokens=${maxTokens} · ` +
+          `正文 ${textLen} 字 · 推理 ${reply.timing.reasoningChars} 字 · ` +
+          `finish=${reply.timing.finishReason ?? '未给'} · HTTP ${reply.timing.httpStatus ?? '?'} · ` +
+          `${Math.round(reply.timing.totalMs)} ms`,
+      );
+
+      if (textLen > 0) break;
+
+      const signals = {
+        textLen,
+        reasoningChars: reply.timing.reasoningChars,
+        finishReason: reply.timing.finishReason,
+        attempt,
+      };
+      if (!shouldRetryLower(signals)) break;
+
+      const lowered = nextEffort(effort);
+      const widened = retryBudget(maxTokens);
+      output.appendLine(
+        `[understand] 预算被推理吃光 —— 降档重试：effort ${effort ?? '未发'} → ${lowered ?? '未发'}，` +
+          `max_tokens ${maxTokens} → ${widened}`,
+      );
+      effort = lowered;
+      maxTokens = widened;
+      attempt += 1;
+      reply = await requestOnce(effort, maxTokens);
+    }
+
+    const trimmed = reply.text.trim();
     if (trimmed.length === 0) {
-      output.appendLine('[understand] 模型返回了空正文（可能是推理模型把 token 预算吃光）');
-      void vscode.window.showWarningMessage('Tandem: 模型没有返回内容，试试提高 max_tokens 或换个模型');
+      const t = reply.timing;
+      output.appendLine(
+        `[understand] 两次都没拿到正文 · 推理 ${t.reasoningChars} 字 · ` +
+          `finish=${t.finishReason ?? '未给'} · HTTP ${t.httpStatus ?? '?'} · 总 ${Math.round(t.totalMs)} ms`,
+      );
+      // 提示必须指向**用户真能改的设置**。
+      // 原来写的是「试试提高 max_tokens」—— 那是 prompts.ts 里的代码常量，
+      // 用户在 settings.json 里翻不到它，等于把故障甩给了改不了的人。
+      void vscode.window.showWarningMessage(
+        'Tandem: 模型没有返回内容 —— 推理把 token 预算用完了（已自动降档重试一次）。' +
+          '调小设置 tandem.provider.thinkingBudget，或把 tandem.provider.fastModel 换成推理更少的模型',
+      );
       return undefined;
     }
 
-    const elapsed = Math.round(timing.firstContentMs ?? timing.totalMs);
+    const elapsed = Math.round(reply.timing.firstContentMs ?? reply.timing.totalMs);
     return {
       text: trimmed,
       meta: `${resolved.config.fastModel} · ${elapsed} ms · ${trimmed.length} 字`,

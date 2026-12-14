@@ -10,8 +10,9 @@
  */
 
 import * as vscode from 'vscode';
-import { effortOf, resolveProvider } from '../config';
+import { effortOf, MIN_TIMEOUT_MS, resolveProvider } from '../config';
 import { chat } from '../llm/client';
+import { nextEffort, retryBudget, shouldRetryLower, type Effort } from '../llm/retry';
 import { ExplainPanel } from '../ui/panel';
 import { findInnermost } from '../verify/analyzer';
 import { suggestOptionsPrompt } from '../understand/prompts';
@@ -19,14 +20,15 @@ import { describeOptions, parseOptions, type SuggestOption } from './options';
 import { previewUri, setPreviewContent } from './preview';
 
 /**
- * 方案生成比解释慢得多。
+ * 方案生成的 max_tokens 基准。
  *
- * 实测（2026-12-13）：`deepseek-v4-pro` + max_tokens 2400 + 跨境链路，
- * 60 秒会被 AbortSignal 打断 —— 日志里就是 `aborted due to timeout`。
- * 强模型带 reasoning，2400 token 里还有一大截被推理吃掉，正文迟迟不落。
- * 给到 180 秒：宁可慢，也不要让用户等了一分钟后拿到"请求失败"。
+ * 模型 output 上限是 384000（端点 /models 元数据），不再按 8k 那种旧印象压额度。
+ * 预算被推理吃光时按 retryBudget 翻倍到 65536。
+ *
+ * 超时下限 MIN_TIMEOUT_MS 已移到 config.ts —— 它原来在这里定义了一份，
+ * 而 explain 路径因此漏掉了同一次修复（30 秒撑不住「400 行 + 大纲」的输入）。
  */
-const MIN_TIMEOUT_MS = 180_000;
+const SUGGEST_MAX_TOKENS = 32_768;
 /** 附件里最多列几条报错 */
 const MAX_DIAGNOSTICS_IN_PROMPT = 8;
 
@@ -172,13 +174,11 @@ export async function suggestOptions(
   });
 
   // 端点只认 effort 档位，不认 thinking_budget
-  const reasoningEffort = effortOf(resolved.config.thinkingBudget);
+  let reasoningEffort = effortOf(resolved.config.thinkingBudget);
+  let maxTokens = SUGGEST_MAX_TOKENS;
 
-  let raw = '';
-  let elapsed = 0;
-  let lastReasoningChars = 0;
-  try {
-    const reply = await vscode.window.withProgress(
+  const attempt = (effort: Effort | undefined, budget: number) =>
+    vscode.window.withProgress(
       { location: vscode.ProgressLocation.Notification, title: 'Tandem: 正在想方案…', cancellable: false },
       () =>
         chat({
@@ -194,13 +194,46 @@ export async function suggestOptions(
             { role: 'user', content: spec.user },
           ],
           // 模型 output 上限是 384000（端点 /models 元数据），不再按 8k 那种旧印象压额度
-          maxTokens: 32_768,
+          maxTokens: budget,
           temperature: 0.3,
           timeoutMs: Math.max(resolved.config.timeoutMs, MIN_TIMEOUT_MS),
           // 端点只认 effort 档位，不认 thinking_budget（换算见 config.effortOf）
-          extraBody: reasoningEffort ? { reasoning_effort: reasoningEffort } : undefined,
+          extraBody: effort ? { reasoning_effort: effort } : undefined,
         }),
     );
+
+  let raw = '';
+  let elapsed = 0;
+  let lastReasoningChars = 0;
+  try {
+    let reply = await attempt(reasoningEffort, maxTokens);
+
+    // 推理把预算吃光 → 自动降档重试一次。
+    // 方案要输出完整 JSON，正文为空时解析必然失败，与其让用户手动重来一次，
+    // 不如就地降一档 effort、预算翻倍再问一遍。
+    const signals = {
+      textLen: reply.text.trim().length,
+      reasoningChars: reply.timing.reasoningChars,
+      finishReason: reply.timing.finishReason,
+      attempt: 1,
+    };
+    if (shouldRetryLower(signals)) {
+      const lowered = nextEffort(reasoningEffort);
+      const widened = retryBudget(maxTokens);
+      output.appendLine(
+        `[suggest] 预算被推理吃光（正文 0 字 · 推理 ${reply.timing.reasoningChars} 字 · ` +
+          `finish=${reply.timing.finishReason ?? '未给'}）—— ` +
+          `降档重试：effort ${reasoningEffort ?? '未发'} → ${lowered ?? '未发'}，max_tokens ${maxTokens} → ${widened}`,
+      );
+      reasoningEffort = lowered;
+      maxTokens = widened;
+      reply = await attempt(reasoningEffort, maxTokens);
+      output.appendLine(
+        `[suggest] 重试结果 · 正文 ${reply.text.trim().length} 字 · 推理 ${reply.timing.reasoningChars} 字 · ` +
+          `finish=${reply.timing.finishReason ?? '未给'} · HTTP ${reply.timing.httpStatus ?? '?'}`,
+      );
+    }
+
     raw = reply.text;
     elapsed = Math.round(reply.timing.firstContentMs ?? reply.timing.totalMs);
     lastReasoningChars = reply.timing.reasoningChars;
@@ -212,7 +245,10 @@ export async function suggestOptions(
   }
 
   if (raw.trim().length === 0) {
-    void vscode.window.showWarningMessage('Tandem: 模型没有返回内容');
+    void vscode.window.showWarningMessage(
+      'Tandem: 模型没有返回内容 —— 两次都被推理占满预算。调小 tandem.provider.thinkingBudget，' +
+        '或把 tandem.provider.fastModel 换成推理更少的模型',
+    );
     return;
   }
 

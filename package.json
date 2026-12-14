@@ -2,7 +2,7 @@
   "name": "tandem-code",
   "displayName": "共驾 Tandem Code",
   "description": "看得懂 · 不会错 · 想得通 —— 报错治理与代码理解助手",
-  "version": "0.0.8",
+  "version": "0.0.9",
   "publisher": "spxzy-si",
   "license": "MIT",
   "engines": {
@@ -26,7 +26,7 @@
   "main": "./out/extension.js",
   "repository": {
     "type": "git",
-    "url": "https://github.com/spxzy-si/tandem-code.git"
+    "url": "https://github.com/14189634/tandem-code.git"
   },
   "contributes": {
     "commands": [
@@ -247,7 +247,8 @@
     "smoke:m6": "node --no-warnings test/smoke-snapshot.mts",
     "smoke:ctx": "node --no-warnings test/smoke-context.mts",
     "smoke:use": "node --no-warnings test/smoke-use.mts",
-    "check": "npm run typecheck && npm run build && npm run smoke && npm run smoke:diag && npm run smoke:attr && npm run smoke:m3 && npm run smoke:m4 && npm run smoke:m5 && npm run smoke:m6 && npm run smoke:ctx && npm run smoke:use",
+    "smoke:retry": "node --no-warnings test/smoke-retry.mts",
+    "check": "npm run typecheck && npm run build && npm run smoke && npm run smoke:diag && npm run smoke:attr && npm run smoke:m3 && npm run smoke:m4 && npm run smoke:m5 && npm run smoke:m6 && npm run smoke:ctx && npm run smoke:use && npm run smoke:retry",
     "package": "vsce package"
   },
   "devDependencies": {

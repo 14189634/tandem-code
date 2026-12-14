@@ -15,8 +15,9 @@
  */
 
 import * as vscode from 'vscode';
-import { effortOf, resolveProvider } from '../config';
+import { effortOf, MIN_TIMEOUT_MS, resolveProvider } from '../config';
 import { chat, describeFailure, type Timing } from '../llm/client';
+import { nextEffort, retryBudget, shouldRetryLower, type Effort } from '../llm/retry';
 import {
   peekPendingChange,
   setPendingChange,
@@ -38,8 +39,17 @@ import {
 } from './edit';
 import { formatUseReport, resolveUses } from './external';
 
-/** 生成代码比解释慢得多；60 秒实测会被 abort（v4-pro + 跨境 + reasoning） */
-const MIN_TIMEOUT_MS = 180_000;
+/**
+ * 生成一次的 max_tokens 基准。
+ *
+ * 额度按模型的真实能力给，不按印象给。`/models` 元数据：deepseek-v4.1-flash 的
+ * limit 是 {context: 1000000, output: 384000}，不是早期模型那种 8k。
+ * 取 32768 —— 足够覆盖「推理 8850 字 + 正文 2000 token」这种极端情况，
+ * 又不至于一次跑太久（max_tokens 是上限，不是目标，不会因此多花钱）。
+ *
+ * 预算被推理吃光时按 retryBudget 翻倍到 65536，仍远低于 output 上限。
+ */
+const GEN_MAX_TOKENS = 32_768;
 /** 生成时给模型看的上下文行数 */
 const CONTEXT_LINES = 25;
 
@@ -435,7 +445,9 @@ async function register(args: RegisterArgs): Promise<void> {
 async function generate(
   ctx: vscode.ExtensionContext,
   output: vscode.OutputChannel,
-  spec: { system: string; user: string; maxTokens: number },
+  // spec 只搬 system/user；token 预算由本函数按 GEN_MAX_TOKENS 决定（见 config.ts），
+  // 不跟着 prompt 走 —— 解释类的 8192 放到生成路径上会把正文截成半截代码。
+  spec: { system: string; user: string },
   progressTitle: string,
 ): Promise<string | undefined> {
   const resolved = await resolveProvider(ctx);
@@ -449,11 +461,11 @@ async function generate(
   }
 
   // 端点只认 effort 档位，不认 thinking_budget（见 config.effortOf 的实测说明）
-  const effort = effortOf(resolved.config.thinkingBudget);
   const timeoutMs = Math.max(resolved.config.timeoutMs, MIN_TIMEOUT_MS);
 
-  // 参数只构造一次：主请求和重试共用，避免两处漂移
-  const req = {
+  // 参数只构造一次：主请求和重试共用，避免两处漂移。
+  // effort / maxTokens 作为参数传进来 —— 降档重试要改的正是这两样。
+  const buildReq = (effort: Effort | undefined, maxTokens: number) => ({
     baseUrl: resolved.config.baseUrl,
     apiKey: resolved.config.apiKey,
     sessionId: resolved.config.sessionId,
@@ -465,17 +477,13 @@ async function generate(
       { role: 'system' as const, content: spec.system },
       { role: 'user' as const, content: spec.user },
     ],
-    // 额度按模型的真实能力给，不按印象给。
-    // `/models` 元数据：deepseek-v4.1-flash 的 limit 是 {context: 1000000, output: 384000}，
-    // 不是早期模型那种 8k。这里取 32768 —— 足够覆盖「推理 8850 字 + 正文 2000 token」
-    // 这种极端情况，又不至于一次跑太久（max_tokens 是上限，不是目标，不会因此多花钱）。
-    maxTokens: 32_768,
+    maxTokens,
     temperature: 0.2,
     timeoutMs,
     extraBody: effort ? { reasoning_effort: effort } : undefined,
-  };
+  });
 
-  const attempt = () =>
+  const attempt = (effort: Effort | undefined, maxTokens: number) =>
     vscode.window.withProgress(
       {
         location: vscode.ProgressLocation.Notification,
@@ -487,7 +495,7 @@ async function generate(
         const bridge = new AbortController();
         const sub = token.onCancellationRequested(() => bridge.abort());
         try {
-          return await chat({ ...req, signal: bridge.signal });
+          return await chat({ ...buildReq(effort, maxTokens), signal: bridge.signal });
         } finally {
           sub.dispose();
         }
@@ -495,35 +503,65 @@ async function generate(
     );
 
   try {
+    let effort = effortOf(resolved.config.thinkingBudget);
+    let maxTokens = GEN_MAX_TOKENS;
+
     let reply: { text: string; timing: Timing };
     try {
-      reply = await attempt();
+      reply = await attempt(effort, maxTokens);
     } catch (err) {
       const msg = describeFailure(err, timeoutMs);
       // 空流是跨境链路的常见瞬时故障：200 回来了、内容一个字节没有。
       // 重试一次通常就好，不必让用户手动再按一次快捷键。
       if (!/没有任何内容/.test(msg)) throw err;
       output.appendLine(`[write] ${msg} —— 重试一次`);
-      reply = await attempt();
+      reply = await attempt(effort, maxTokens);
+    }
+
+    // 推理把预算吃光 → 自动降档重试一次，不让用户手动重来。
+    // 命中条件由 shouldRetryLower 判定（attempt 硬上限 2，环路必然终止）：
+    // 「finish=length 且正文 0 字」或「只有推理没有正文」才值得再试。
+    const firstSignals = {
+      textLen: reply.text.trim().length,
+      reasoningChars: reply.timing.reasoningChars,
+      finishReason: reply.timing.finishReason,
+      attempt: 1,
+    };
+    if (shouldRetryLower(firstSignals)) {
+      const lowered = nextEffort(effort);
+      const widened = retryBudget(maxTokens);
+      output.appendLine(
+        `[write] 预算被推理吃光（正文 0 字 · 推理 ${reply.timing.reasoningChars} 字 · ` +
+          `finish=${reply.timing.finishReason ?? '未给'}）—— ` +
+          `降档重试：effort ${effort ?? '未发'} → ${lowered ?? '未发'}，max_tokens ${maxTokens} → ${widened}`,
+      );
+      effort = lowered;
+      maxTokens = widened;
+      reply = await attempt(effort, maxTokens);
+      output.appendLine(
+        `[write] 重试结果 · 正文 ${reply.text.trim().length} 字 · 推理 ${reply.timing.reasoningChars} 字 · ` +
+          `finish=${reply.timing.finishReason ?? '未给'} · HTTP ${reply.timing.httpStatus ?? '?'}`,
+      );
     }
 
     const code = stripCodeFence(reply.text);
     if (code.trim().length === 0) {
       // 走到这里说明有内容但全被推理占了，或者只剩空白。
+      // 上面已经自动降档重试过一次 —— 这条日志因此也承担「两次尝试都记了账」的职责。
       output.appendLine(
-        `[write] 空返回 · 正文 0 字 · 推理 ${reply.timing.reasoningChars} 字 · ` +
+        `[write] 空返回（已自动降档重试一次）· 正文 0 字 · 推理 ${reply.timing.reasoningChars} 字 · ` +
           `finish=${reply.timing.finishReason ?? '未给'} · HTTP ${reply.timing.httpStatus ?? '?'} · ` +
-          `总 ${Math.round(reply.timing.totalMs)} ms`,
+          `总 ${Math.round(reply.timing.totalMs)} ms · 末次 effort=${effort ?? '未发'} · max_tokens=${maxTokens}`,
       );
       if (reply.text.trim().length > 0) {
         output.appendLine(`[write] 原文前 200 字：${reply.text.slice(0, 200)}`);
       }
       const hint =
         reply.timing.finishReason === 'length'
-          ? 'token 用尽了，正文被截断。调小 tandem.provider.thinkingBudget 再试'
+          ? '两次都撞 token 上限，正文被推理占满。调小 tandem.provider.thinkingBudget（或换成 tandem.provider.fastModel 里推理更少的模型）再试'
           : reply.timing.reasoningChars > 0
-            ? '模型只输出了推理、没写正文。调小 thinkingBudget，或在注释里写得更具体'
-            : '模型返回了空内容。输出面板的 Tandem Code 频道有原始数字';
+            ? '两次都只输出了推理、没写正文。调小 tandem.provider.thinkingBudget，或在注释里把要求写得更具体'
+            : '模型返回了空内容，而且连推理都没有 —— 更可能是链路/鉴权问题。输出面板的 Tandem Code 频道有原始数字';
       void vscode.window.showWarningMessage(`Tandem: 模型没有返回代码 —— ${hint}`);
       return undefined;
     }

@@ -1,8 +1,42 @@
 import { randomUUID } from 'node:crypto';
 import * as vscode from 'vscode';
+import type { Effort } from './llm/retry';
 
 const SECRET_API_KEY = 'tandem.apiKey';
 const STATE_SESSION_ID = 'tandem.sessionId';
+
+// ---------------------------------------------------------------- 共享口径常量
+//
+// 这几个值**只能有一份定义**。
+//
+// 2026-12 那次修复给生成/方案/批量三条路径都加了「超时下限 + effort 档位」，
+// 唯独漏了 explain —— 因为它自己被复制粘贴在 suggest.ts / batch.ts /
+// generate.ts 三处，改的时候没人知道还有第四处在用默认值 30 秒。
+// 于是解释整文件（400 行 + 符号大纲走跨境链路）必然超时。
+//
+// 结论：同一个决策复制三份，第四处一定会漏。放进这里，谁要改都只改这一行。
+
+/**
+ * 生成类请求的超时下限（毫秒）。
+ *
+ * 实测（2026-12-13）：deepseek-v4-pro 带 reasoning + 跨境链路，
+ * 60 秒会被 AbortSignal 打断；解释整文件、出方案、批量修整段替换都属于
+ * 「输入大 + 要想」的组合，30 秒默认值撑不住。
+ * `tandem.provider.timeoutMs` 只能往上调，填比这更小的值不生效。
+ *
+ * 旧代码在三处各定义了一遍 `const MIN_TIMEOUT_MS = 180_000`
+ * （suggest.ts / batch.ts / generate.ts），这正是 explain 漏改的成因。
+ */
+export const MIN_TIMEOUT_MS = 180_000;
+
+/**
+ * 解释类请求（explain 三个动作）的 max_tokens。
+ *
+ * 为什么不是 900/600：端点的 reasoning 与正文 content **共享同一个 max_tokens**。
+ * 推理动辄几千字，600 的预算会被推理整段吃掉，正文返回空 —— 用户拿到
+ * 「模型没有返回内容」，而他没有任何设置能改这个数字（原来是 prompts.ts 里的硬编码）。
+ */
+export const EXPLAIN_MAX_TOKENS = 8_192;
 
 export interface SettingsSnapshot {
   baseUrl: string;
@@ -136,8 +170,11 @@ export function mask(key: string): string {
  *
  * 保留 thinkingBudget 这个设置名，是因为「填个数字」比「选档位」好懂；
  * 它现在只影响档位，不再原样发给端点。
+ *
+ * 返回类型直接复用 llm/retry.ts 的 Effort —— 档位定义只此一份，
+ * 否则 nextEffort 的 `max→high→low→undefined` 链会认不出这里造出来的值。
  */
-export function effortOf(thinkingBudget: number): 'low' | 'high' | 'max' | undefined {
+export function effortOf(thinkingBudget: number): Effort | undefined {
   if (thinkingBudget <= 0) return undefined;
   if (thinkingBudget <= 1024) return 'low';
   if (thinkingBudget <= 4096) return 'high';

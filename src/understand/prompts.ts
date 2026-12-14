@@ -8,10 +8,25 @@
  * 每条 system 都明确写了"不做什么"，因为模型最爱的就是越界给优化建议。
  */
 
+/**
+ * 一条提示词：只有 system / user 两段，**故意不含 token 预算字段**。
+ *
+ * 预算由**调用路径**决定，不由 prompt 决定：
+ * - 生成类（实现 / 改写 / 方案 / 批量）要 32768 —— 推理先吃掉一大截，正文必须留够；
+ * - 解释类（选区 / 文件 / 报错）要 8192 —— 输出只有几百字，多了纯浪费。
+ *
+ * 两者差一个数量级，塞进 prompt 里必然有一边是错的。
+ *
+ * 这里曾经挂着 6 个值（2048 / 3072 / 4096），全库无人读取 —— 是历史遗留的假旋钮。
+ * 2026-12 修「推理吃光正文」时发现：若让生成路径改读它们，预算会从 32768 掉回 3072，
+ * 那不是修 bug 而是造 bug。留着更糟：下一个人会以为改它们有效，
+ * 而本次 bug 的成因正是「同一个决策散落多份、改漏一处」。
+ *
+ * 结论：预算只在调用方（config.ts 的 *_MAX_TOKENS）定，**不要在 prompt 层加预算字段**。
+ */
 export interface PromptSpec {
   system: string;
   user: string;
-  maxTokens: number;
 }
 
 export interface SelectionArgs {
@@ -48,7 +63,6 @@ export function explainSelectionPrompt(args: SelectionArgs): PromptSpec {
       args.code,
       '```',
     ].join('\n'),
-    maxTokens: 900,
   };
 }
 
@@ -92,7 +106,6 @@ export function fileRolePrompt(args: FileRoleArgs): PromptSpec {
       args.body,
       '```',
     ].join('\n'),
-    maxTokens: 600,
   };
 }
 
@@ -131,7 +144,6 @@ export function diagnosticPrompt(args: DiagnosticArgs): PromptSpec {
       args.context,
       '```',
     ].join('\n'),
-    maxTokens: 600,
   };
 }
 
@@ -185,7 +197,6 @@ export function suggestOptionsPrompt(args: SuggestArgs): PromptSpec {
       args.code,
       '```',
     ].join('\n'),
-    maxTokens: 3200,
   };
 }
 
@@ -235,9 +246,6 @@ export function implementMarkerPrompt(args: ImplementArgs): PromptSpec {
       `\`@tandem ${args.instruction || '（没写具体要求，按函数名和上下文实现）'}\``,
       signatureBlock,
     ].join('\n'),
-    // 2000 而不是 1500：单函数实现常写到 1500 就撞顶被截断，
-    // 截断出来的是半截代码，比慢一点糟得多。
-    maxTokens: 2000,
   };
 }
 
@@ -274,6 +282,5 @@ export function rewriteSelectionPrompt(args: RewriteArgs): PromptSpec {
       args.code,
       '```',
     ].join('\n'),
-    maxTokens: 2000,
   };
 }
