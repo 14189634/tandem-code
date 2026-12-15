@@ -285,7 +285,7 @@ Das wird nicht durch freundliches Bitten im Prompt erreicht. Es ist eine harte P
 
 #### Hinweis zu 0.0.9: `@use` und die Timeout-Untergrenze
 
-Version 0.0.9 bringt eine explizite `@use`-Syntax, mit der sich zusätzlicher Kontext unterhalb eines `@tandem`-Kommentars angeben lässt; außerdem ändert sie die Timeout-Untergrenze und führt einen automatischen zweiten Versuch für die Erklärmodus-Befehle ein. Dieser Abschnitt ist noch nicht ins Deutsche übertragen — die Einzelheiten stehen in den entsprechenden Abschnitten des chinesischen Handbuchs `docs/manual.zh.md` (`@use` in Abschnitt 3, Timeout-Verhalten in Einschränkung ⑦ und Abschnitt 7).
+Version 0.0.9 bringt eine explizite `@use`-Syntax, mit der sich zusätzlicher Kontext unterhalb eines `@tandem`-Kommentars angeben lässt; außerdem ändert sie die Timeout-Untergrenze und führt einen automatischen zweiten Versuch für die Erklärmodus-Befehle ein. Dieser Abschnitt ist noch nicht ins Deutsche übertragen — die Einzelheiten stehen in den entsprechenden Abschnitten des chinesischen Handbuchs `docs/manual.zh.md` (`@use` in Abschnitt 3, Timeout-Verhalten in Einschränkung ⑦ und Abschnitt 7). Version 0.1.0 fügt den Befehl `检索自检` (Abruf-Selbsttest) `Tandem: 检索自检（v0.2）` hinzu, erreichbar über die Befehlspalette; diese Erläuterung ist noch nicht ins Deutsche übertragen — siehe das chinesische Handbuch `docs/manual.zh.md`.
 
 ---
 

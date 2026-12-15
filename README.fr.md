@@ -72,7 +72,7 @@ Liste complète dans [docs/manual.fr.md](docs/manual.fr.md) §6.
 2. `Ctrl+Alt+K` / `R` / `E` exigent **une véritable sélection** ; placer le curseur dans une fonction ne fait rien
 3. La notification d'application expire — c'est pourquoi `Ctrl+Alt+Enter` existe
 4. Après application, le fichier est **modifié mais non enregistré** — appuyez vous-même sur `Ctrl+S`
-5. La palette de commandes n'affiche parfois que 13 des 18 commandes — chaque action critique possède un raccourci
+5. La palette de commandes n'affiche parfois que 13 des 19 commandes — chaque action critique possède un raccourci
 6. **Pas de complétion en temps réel** — cette machine dispose de 0,5 Go de VRAM utilisable ; un modèle local 7B n'y tient pas
 
 ---

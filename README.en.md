@@ -72,7 +72,7 @@ Full list in [docs/manual.en.md](docs/manual.en.md) §6.
 2. `Ctrl+Alt+K` / `R` / `E` require **an actual selection**; placing the cursor inside a function does nothing
 3. The "apply" notification times out — that is why `Ctrl+Alt+Enter` exists
 4. After applying, the file is **dirty**, not saved — press `Ctrl+S` yourself
-5. The command palette sometimes lists only 13 of 18 commands — every critical action has a shortcut
+5. The command palette sometimes lists only 13 of 19 commands — every critical action has a shortcut
 6. **No real-time completion** — this machine has 0.5 GB of usable VRAM; a local 7B model does not fit
 
 ---

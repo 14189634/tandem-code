@@ -72,7 +72,7 @@ Vollständige Liste in [docs/manual.de.md](docs/manual.de.md) §6.
 2. `Ctrl+Alt+K` / `R` / `E` erfordern **eine echte Auswahl**; der Cursor in einer Funktion reicht nicht
 3. Die Anwenden-Benachrichtigung läuft ab — dafür gibt es `Ctrl+Alt+Enter`
 4. Nach dem Anwenden ist die Datei **geändert, aber nicht gespeichert** — selbst `Ctrl+S` drücken
-5. Die Befehlspalette zeigt manchmal nur 13 von 18 Befehlen — jede kritische Aktion hat ein Tastenkürzel
+5. Die Befehlspalette zeigt manchmal nur 13 von 19 Befehlen — jede kritische Aktion hat ein Tastenkürzel
 6. **Keine Echtzeit-Vervollständigung** — dieser Rechner hat 0,5 GB nutzbaren VRAM; ein lokales 7B-Modell passt nicht hinein
 
 ---

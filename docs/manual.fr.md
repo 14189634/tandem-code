@@ -285,7 +285,7 @@ Ce n'est pas obtenu en demandant gentiment au modèle. C'est une vérification s
 
 #### Note pour la 0.0.9 : `@use` et le plancher de délai
 
-La version 0.0.9 ajoute une syntaxe explicite `@use` pour déclarer du contexte supplémentaire sous un commentaire `@tandem`, et elle modifie le plancher de délai d'attente ainsi que la nouvelle tentative automatique des commandes d'explication. Cette section n'est pas encore traduite en français — le détail se trouve dans les sections correspondantes du manuel chinois `docs/manual.zh.md` (`@use` dans la section 3, comportement de délai dans la limitation ⑦ et la section 7).
+La version 0.0.9 ajoute une syntaxe explicite `@use` pour déclarer du contexte supplémentaire sous un commentaire `@tandem`, et elle modifie le plancher de délai d'attente ainsi que la nouvelle tentative automatique des commandes d'explication. Cette section n'est pas encore traduite en français — le détail se trouve dans les sections correspondantes du manuel chinois `docs/manual.zh.md` (`@use` dans la section 3, comportement de délai dans la limitation ⑦ et la section 7). La version 0.1.0 ajoute la commande `检索自检` (auto-test de récupération) `Tandem: 检索自检（v0.2）`, accessible depuis la palette de commandes ; cette explication n'est pas encore traduite en français — voir le manuel chinois `docs/manual.zh.md`.
 
 ---
 

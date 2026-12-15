@@ -285,7 +285,7 @@ This is not achieved by asking the model nicely. It's a hard check in code: befo
 
 #### Note for 0.0.9: `@use` and the timeout floor
 
-Version 0.0.9 adds an explicit `@use` syntax for declaring extra context below an `@tandem` comment, and it changes the timeout floor together with an automatic second attempt for the explanation commands. This section has not been translated into English yet — the details are in the corresponding sections of the Chinese manual `docs/manual.zh.md` (`@use` in section 3, timeout behaviour in limitation ⑦ and section 7).
+Version 0.0.9 adds an explicit `@use` syntax for declaring extra context below an `@tandem` comment, and it changes the timeout floor together with an automatic second attempt for the explanation commands. This section has not been translated into English yet — the details are in the corresponding sections of the Chinese manual `docs/manual.zh.md` (`@use` in section 3, timeout behaviour in limitation ⑦ and section 7). Version 0.1.0 adds the `检索自检` (retrieval self-test) command, `Tandem: 检索自检（v0.2）`, available from the command palette; this explanation has not been translated into English yet — see the Chinese manual `docs/manual.zh.md`.
 
 ---
 
