@@ -162,12 +162,12 @@
         "tandem.provider.strongModel": {
           "type": "string",
           "default": "deepseek-v4.1-flash",
-          "description": "强档模型。目前暂不生效：所有生成路径（@tandem、选区改写、批量修复、方案建议）都走 fastModel + thinkingBudget 换深度。保留给将来的长链推理场景。注意 v4-pro 在跨境链路上单次 2 分钟起，会撞 180 秒超时。"
+          "description": "强档模型。目前暂不生效：所有路径（生成、方案、批量修复、解释类）都走 fastModel，深度靠 thinkingBudget 换档。保留给将来的长链推理场景。注意 v4-pro 在跨境链路上单次 2 分钟起，会撞 180 秒超时。"
         },
         "tandem.provider.timeoutMs": {
           "type": "number",
           "default": 30000,
-          "description": "单次请求超时（毫秒）。生成类命令（@tandem、选区改写、批量修复）有 180 秒下限保护，填更小的值不会生效；要放宽就填更大。"
+          "description": "单次请求超时（毫秒）。生成类与解释类命令都有 180 秒下限保护（填更小的值不会生效）；要放宽就填更大。"
         },
         "tandem.provider.temperature": {
           "type": "number",
