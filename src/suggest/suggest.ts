@@ -10,9 +10,9 @@
  */
 
 import * as vscode from 'vscode';
-import { effortOf, MIN_TIMEOUT_MS, resolveProvider } from '../config';
-import { chat } from '../llm/client';
-import { nextEffort, retryBudget, shouldRetryLower, type Effort } from '../llm/retry';
+import { resolveProvider } from '../config';
+import { withRetrievalGuidance } from '../retrieve/guidance';
+import { runRetrieve, type RetrieveRunResult } from '../retrieve/runner';
 import { ExplainPanel } from '../ui/panel';
 import { findInnermost } from '../verify/analyzer';
 import { suggestOptionsPrompt } from '../understand/prompts';
@@ -20,13 +20,9 @@ import { describeOptions, parseOptions, type SuggestOption } from './options';
 import { previewUri, setPreviewContent } from './preview';
 
 /**
- * 方案生成的 max_tokens 基准。
- *
+ * 方案生成的 max_tokens 基准（v0.3 起传给 runRetrieve，不再由本文件降档重试）。
  * 模型 output 上限是 384000（端点 /models 元数据），不再按 8k 那种旧印象压额度。
- * 预算被推理吃光时按 retryBudget 翻倍到 65536。
- *
- * 超时下限 MIN_TIMEOUT_MS 已移到 config.ts —— 它原来在这里定义了一份，
- * 而 explain 路径因此漏掉了同一次修复（30 秒撑不住「400 行 + 大纲」的输入）。
+ * runner 内部遇到推理吃光预算时仍按 retryBudget 翻倍重试一次。
  */
 const SUGGEST_MAX_TOKENS = 32_768;
 /** 附件里最多列几条报错 */
@@ -173,80 +169,44 @@ export async function suggestOptions(
     diagnostics,
   });
 
-  // 端点只认 effort 档位，不认 thinking_budget
-  let reasoningEffort = effortOf(resolved.config.thinkingBudget);
-  let maxTokens = SUGGEST_MAX_TOKENS;
-
-  const attempt = (effort: Effort | undefined, budget: number) =>
-    vscode.window.withProgress(
-      { location: vscode.ProgressLocation.Notification, title: 'Tandem: 正在想方案…', cancellable: false },
-      () =>
-        chat({
-          baseUrl: resolved.config.baseUrl,
-          apiKey: resolved.config.apiKey,
-          sessionId: resolved.config.sessionId,
-          // 方案建议用快模型：它要的是「给你几个方向」，不是「替你定稿」。
-          // 深度靠 thinking_budget 补，而不是靠换强模型 —— v4-pro 在跨境链路上要 2 分钟，
-          // 而「方向对不对」这件事，想得久比拼词句更划算。
-          model: resolved.config.fastModel,
-          messages: [
-            { role: 'system', content: spec.system },
-            { role: 'user', content: spec.user },
-          ],
-          // 模型 output 上限是 384000（端点 /models 元数据），不再按 8k 那种旧印象压额度
-          maxTokens: budget,
-          temperature: 0.3,
-          timeoutMs: Math.max(resolved.config.timeoutMs, MIN_TIMEOUT_MS),
-          // 端点只认 effort 档位，不认 thinking_budget（换算见 config.effortOf）
-          extraBody: effort ? { reasoning_effort: effort } : undefined,
-        }),
-    );
-
-  let raw = '';
-  let elapsed = 0;
-  let lastReasoningChars = 0;
+  const ac = new AbortController();
+  let result: RetrieveRunResult;
   try {
-    let reply = await attempt(reasoningEffort, maxTokens);
-
-    // 推理把预算吃光 → 自动降档重试一次。
-    // 方案要输出完整 JSON，正文为空时解析必然失败，与其让用户手动重来一次，
-    // 不如就地降一档 effort、预算翻倍再问一遍。
-    const signals = {
-      textLen: reply.text.trim().length,
-      reasoningChars: reply.timing.reasoningChars,
-      finishReason: reply.timing.finishReason,
-      attempt: 1,
-    };
-    if (shouldRetryLower(signals)) {
-      const lowered = nextEffort(reasoningEffort);
-      const widened = retryBudget(maxTokens);
-      output.appendLine(
-        `[suggest] 预算被推理吃光（正文 0 字 · 推理 ${reply.timing.reasoningChars} 字 · ` +
-          `finish=${reply.timing.finishReason ?? '未给'}）—— ` +
-          `降档重试：effort ${reasoningEffort ?? '未发'} → ${lowered ?? '未发'}，max_tokens ${maxTokens} → ${widened}`,
-      );
-      reasoningEffort = lowered;
-      maxTokens = widened;
-      reply = await attempt(reasoningEffort, maxTokens);
-      output.appendLine(
-        `[suggest] 重试结果 · 正文 ${reply.text.trim().length} 字 · 推理 ${reply.timing.reasoningChars} 字 · ` +
-          `finish=${reply.timing.finishReason ?? '未给'} · HTTP ${reply.timing.httpStatus ?? '?'}`,
-      );
-    }
-
-    raw = reply.text;
-    elapsed = Math.round(reply.timing.firstContentMs ?? reply.timing.totalMs);
-    lastReasoningChars = reply.timing.reasoningChars;
+    result = await vscode.window.withProgress(
+      {
+        location: vscode.ProgressLocation.Notification,
+        title: 'Tandem: 正在想方案…',
+        cancellable: true,
+      },
+      (_progress, token) => {
+        token.onCancellationRequested(() => ac.abort());
+        return runRetrieve(ctx, {
+          question: spec.user,
+          system: withRetrievalGuidance(spec.system, 'suggest'),
+          maxTokens: SUGGEST_MAX_TOKENS,
+          output,
+          signal: ac.signal,
+        });
+      },
+    );
   } catch (err) {
+    if (ac.signal.aborted) {
+      output.appendLine('[suggest] 已取消');
+      void vscode.window.showInformationMessage('Tandem: 方案生成已取消');
+      return;
+    }
     const msg = err instanceof Error ? err.message : String(err);
     output.appendLine(`[suggest] 请求失败：${msg}`);
     void vscode.window.showErrorMessage(`Tandem 方案生成失败：${msg}`);
     return;
   }
 
+  const raw = result.text;
+  const elapsed = Math.round(result.elapsedMs);
+
   if (raw.trim().length === 0) {
     void vscode.window.showWarningMessage(
-      'Tandem: 模型没有返回内容 —— 两次都被推理占满预算。调小 tandem.provider.thinkingBudget，' +
+      'Tandem: 模型没有返回内容 —— 推理把预算占满了。调小 tandem.provider.thinkingBudget，' +
         '或把 tandem.provider.fastModel 换成推理更少的模型',
     );
     return;
@@ -270,8 +230,7 @@ export async function suggestOptions(
   );
   // 推理链有没有真的变长，只能靠这几个数字看出来 —— 不然「延长推理」就只是句口号
   output.appendLine(
-    `[suggest] 模型 ${resolved.config.fastModel} · 推理预算 ${resolved.config.thinkingBudget} · ` +
-      `实际推理 ${lastReasoningChars} 字 · 首正文 ${elapsed} ms`,
+    `[suggest] 模型 ${resolved.config.fastModel} · ${result.rounds} 轮 · ${elapsed} ms`,
   );
 
   state = {

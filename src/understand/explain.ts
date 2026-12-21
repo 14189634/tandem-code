@@ -14,6 +14,8 @@ import * as vscode from 'vscode';
 import { effortOf, EXPLAIN_MAX_TOKENS, MIN_TIMEOUT_MS, resolveProvider } from '../config';
 import { chat } from '../llm/client';
 import { nextEffort, retryBudget, shouldRetryLower, type Effort } from '../llm/retry';
+import { formatRetrievalMeta, withRetrievalGuidance } from '../retrieve/guidance';
+import { runRetrieve, type RetrieveRunResult } from '../retrieve/runner';
 import { ExplainPanel } from '../ui/panel';
 import { findInnermost } from '../verify/analyzer';
 import {
@@ -155,6 +157,79 @@ async function callModel(
   }
 }
 
+/**
+ * 检索版解释（v0.3）：explainSelection / explainDiagnostic 用。
+ * 模型可以先用只读工具跨文件查证，再按原格式作答。
+ * explainFile 仍走上面的 callModel（缓存 + 单轮）。
+ */
+async function callModelWithRetrieval(
+  ctx: vscode.ExtensionContext,
+  output: vscode.OutputChannel,
+  spec: PromptSpec,
+): Promise<ModelReply | undefined> {
+  const resolved = await resolveProvider(ctx);
+  if (!resolved.ok) {
+    void vscode.window
+      .showWarningMessage(`Tandem: ${resolved.reason}`, '现在配置')
+      .then((pick) => {
+        if (pick === '现在配置') void vscode.commands.executeCommand('tandem.setApiKey');
+      });
+    return undefined;
+  }
+
+  const ac = new AbortController();
+  let result: RetrieveRunResult;
+  try {
+    result = await vscode.window.withProgress(
+      {
+        location: vscode.ProgressLocation.Notification,
+        title: 'Tandem: 正在理解…',
+        cancellable: true,
+      },
+      (_progress, token) => {
+        token.onCancellationRequested(() => ac.abort());
+        return runRetrieve(ctx, {
+          question: spec.user,
+          system: withRetrievalGuidance(spec.system, 'explain'),
+          maxTokens: EXPLAIN_MAX_TOKENS,
+          output,
+          signal: ac.signal,
+        });
+      },
+    );
+  } catch (err) {
+    if (ac.signal.aborted) {
+      output.appendLine('[understand] 已取消');
+      void vscode.window.showInformationMessage('Tandem: 解释已取消');
+      return undefined;
+    }
+    const msg = err instanceof Error ? err.message : String(err);
+    output.appendLine(`[understand] 请求失败：${msg}`);
+    void vscode.window.showErrorMessage(`Tandem 请求失败：${msg}`);
+    return undefined;
+  }
+
+  const trimmed = result.text.trim();
+  if (trimmed.length === 0) {
+    output.appendLine(
+      `[understand] 检索完成但没拿到正文 · 检索 ${result.rounds} 轮 · ${result.linesRead} 行`,
+    );
+    void vscode.window.showWarningMessage(
+      'Tandem: 模型没有返回内容 —— 推理把 token 预算用完了。' +
+        '调小设置 tandem.provider.thinkingBudget，或把 tandem.provider.fastModel 换成推理更少的模型',
+    );
+    return undefined;
+  }
+
+  const elapsed = Math.round(result.elapsedMs);
+  return {
+    text: trimmed,
+    meta:
+      `${resolved.config.fastModel} · ${elapsed} ms · ${trimmed.length} 字 · ` +
+      `${formatRetrievalMeta(result.rounds, result.linesRead, result.elapsedMs)}`,
+  };
+}
+
 function relPathOf(uri: vscode.Uri): string | undefined {
   if (!vscode.workspace.getWorkspaceFolder(uri)) return undefined;
   return vscode.workspace.asRelativePath(uri, false).replace(/\\/g, '/');
@@ -267,7 +342,7 @@ export async function explainSelection(
     ...(symbolName ? { symbolName } : {}),
   });
 
-  const reply = await callModel(ctx, output, spec);
+  const reply = await callModelWithRetrieval(ctx, output, spec);
   if (!reply) return;
 
   ExplainPanel.show({
@@ -410,7 +485,7 @@ export async function explainDiagnostic(
     languageId: doc.languageId,
   });
 
-  const reply = await callModel(ctx, output, spec);
+  const reply = await callModelWithRetrieval(ctx, output, spec);
   if (!reply) return;
 
   ExplainPanel.show({

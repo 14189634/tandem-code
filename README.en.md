@@ -50,7 +50,7 @@ Helps you **see where the error is, what this code does, and how to approach the
 | M6 Batch fix | ⚠️ Code complete, disabled by default |
 | M7 Local completion | ⬜ Not started (hardware limit, see limitation ⑥) |
 
-Test assertions: **901** (13 suites).
+Test assertions: **941** (14 suites).
 
 ---
 

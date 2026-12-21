@@ -50,7 +50,7 @@ Vous aide à **voir où est l'erreur, ce que fait ce code et comment aborder la 
 | M6 Correction par lots | ⚠️ Code terminé, désactivé par défaut |
 | M7 Complétion locale | ⬜ Non commencé (limite matérielle, voir limitation ⑥) |
 
-Assertions de test : **901** (13 suites).
+Assertions de test : **941** (14 suites).
 
 ---
 

@@ -2,7 +2,7 @@
   "name": "tandem-code",
   "displayName": "共驾 Tandem Code",
   "description": "看得懂 · 不会错 · 想得通 —— 报错治理与代码理解助手",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "publisher": "spxzy-si",
   "license": "MIT",
   "engines": {
@@ -255,7 +255,8 @@
     "smoke:tools": "node --no-warnings test/smoke-tools.mts",
     "smoke:retrieve": "node --no-warnings test/smoke-retrieve.mts",
     "smoke:tooldefs": "node --no-warnings test/smoke-tooldefs.mts",
-    "check": "npm run typecheck && npm run build && npm run smoke && npm run smoke:diag && npm run smoke:attr && npm run smoke:m3 && npm run smoke:m4 && npm run smoke:m5 && npm run smoke:m6 && npm run smoke:ctx && npm run smoke:use && npm run smoke:retry && npm run smoke:tools && npm run smoke:retrieve && npm run smoke:tooldefs",
+    "smoke:v03": "node --no-warnings test/smoke-v03.mts",
+    "check": "npm run typecheck && npm run build && npm run smoke && npm run smoke:diag && npm run smoke:attr && npm run smoke:m3 && npm run smoke:m4 && npm run smoke:m5 && npm run smoke:m6 && npm run smoke:ctx && npm run smoke:use && npm run smoke:retry && npm run smoke:tools && npm run smoke:retrieve && npm run smoke:tooldefs && npm run smoke:v03",
     "package": "vsce package"
   },
   "devDependencies": {

@@ -10,7 +10,7 @@
 
 import * as vscode from 'vscode';
 import { effortOf, MIN_TIMEOUT_MS, resolveProvider } from '../config';
-import { newTiming, streamChatWithTools } from '../llm/client';
+import { ChatError, newTiming, streamChatWithTools } from '../llm/client';
 import type { ChatMessage, ChatRequest, Timing } from '../llm/client';
 import { nextEffort, retryBudget, shouldRetryLower } from '../llm/retry';
 import type { Effort } from '../llm/retry';
@@ -38,6 +38,8 @@ export interface RetrieveRunOptions {
   system?: string;
   /** 预算；默认 DEFAULT_BUDGET（8 轮 / 3000 行 / 60 秒） */
   budget?: Budget;
+  /** 首轮 max_tokens；省略时 8192（降档重试仍按 retryBudget 翻倍） */
+  maxTokens?: number;
   output: vscode.OutputChannel;
   signal?: AbortSignal;
 }
@@ -125,7 +127,7 @@ export async function runRetrieve(
     // t0 放在整个 call 的开头：lastCallMs 是这一轮调模型的墙钟，两次尝试合计。
     const t0 = Date.now();
     let effort: Effort | undefined = effortOf(config.thinkingBudget);
-    let maxTokens = 8192;
+    let maxTokens = opts.maxTokens ?? 8192;
     let attempt = 1;
 
     const requestOnce = async (
@@ -143,7 +145,7 @@ export async function runRetrieve(
         timeoutMs: Math.max(config.timeoutMs, MIN_TIMEOUT_MS),
         extraBody: effortForRequest ? { reasoning_effort: effortForRequest } : undefined,
         tools: allowTools ? TOOL_DEFINITIONS : undefined,
-        toolChoice: allowTools ? 'auto' : 'none',
+        toolChoice: allowTools ? 'auto' : undefined,
         signal: opts.signal,
       };
 
@@ -205,12 +207,20 @@ export async function runRetrieve(
       turn = await requestOnce(effort, maxTokens);
     }
 
-    // 两次尝试后仍无正文、无工具调用：照原样返回空 turn，不抛异常 ——
-    // 上层 loop 会当作「回答完毕」，由 retrieveSelfTest 的兜底文案提示用户。
+    // 尝试结束仍无正文、无工具调用：先按实际尝试次数留一行日志。
+    // 若连推理文本都是 0 字，说明服务端 200 但整条流是空的 —— 与 chat()
+    // 同一口径抛 ChatError，别再让上层误诊为「推理吃光预算」。
     if (turn.text.trim().length === 0 && turn.toolCalls.length === 0) {
       output.appendLine(
-        `[retrieve] 两次尝试都没拿到正文，推理 ${timing.reasoningChars} 字，finish=${timing.finishReason ?? '未给'}`,
+        `[retrieve] ${attempt} 次尝试都没拿到正文，推理 ${timing.reasoningChars} 字，finish=${timing.finishReason ?? '未给'}`,
       );
+      if (timing.reasoningChars === 0) {
+        throw new ChatError(
+          `服务端返回 HTTP ${timing.httpStatus ?? '?'} 但没有任何内容` +
+            `（${Math.round(timing.totalMs)} ms，finish=${timing.finishReason ?? '未给'}）`,
+          timing.httpStatus ?? undefined,
+        );
+      }
     }
 
     lastCallMs = Date.now() - t0;
