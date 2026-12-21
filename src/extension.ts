@@ -37,6 +37,11 @@ export function activate(context: vscode.ExtensionContext): void {
     vscode.commands.registerCommand('tandem.retrieveSelfTest', () =>
       runRetrieveSelfTest(context, output),
     ),
+    vscode.workspace.onDidChangeConfiguration((e) => {
+      if (e.affectsConfiguration('tandem.provider')) {
+        output.appendLine('[config] tandem.provider 设置已变更，下一次请求生效');
+      }
+    }),
   );
 
   output.appendLine(`[activate] Tandem Code 已激活 · VS Code ${vscode.version} · Node ${process.versions.node}`);

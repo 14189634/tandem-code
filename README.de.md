@@ -50,7 +50,7 @@ Hilft dir, **zu sehen, wo der Fehler liegt, was dieser Code tut und wie du die �
 | M6 Stapelkorrektur | ⚠️ Code fertig, standardmäßig aus |
 | M7 Lokale Vervollständigung | ⬜ Nicht begonnen (Hardware-Grenze, siehe ⑥) |
 
-Test-Assertions: **333** (7 Suiten + 11 für den Schreibpfad).
+Test-Assertions: **901** (13 Suiten).
 
 ---
 
